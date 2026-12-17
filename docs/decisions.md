@@ -1,27 +1,154 @@
-# TableTurn · Engineering decision log
+# TableTurn · Engineering Decision Log
 
-Team 8 maintains dated summaries here. Client correspondence, source data, commercial terms and approval evidence remain in the restricted project workspace.
+**Project:** TableTurn Phase 1 – Ordering and Kitchen Core  
+**Team:** Team 8 – Web Development  
+**Last Updated:** 17 December 2026
 
-## 2026-12-14 · Confirmed requirements
+## Purpose
 
-| ID | Engineering decision |
+This document maintains a chronological record of confirmed
+requirements, engineering decisions, pending assumptions and
+design approvals.
+
+Confidential client correspondence, commercial agreements,
+source data and approval evidence are maintained separately
+in the restricted project workspace.
+
+---
+
+## 2026-12-14 · Confirmed Requirements
+
+| ID | Requirement | Engineering Decision | Status |
+| --- | --- | --- | --- |
+| 01 | Offline ordering | Store orders locally on the captain tablet. Display waiting orders clearly and synchronise them in order with duplicate protection. No local network relay is used. The captain verbally communicates orders to the kitchen window. | Confirmed |
+| 02 | Kitchen priority | Prioritise bus tickets only at the Tandoor station. Maintain running bread counts. Other stations follow first-come, first-served ordering. | Confirmed |
+| 03 | Pricing rules | Apply the confirmed outlet, seating-area and category-specific pricing rule without modifying stored base prices. | Confirmed |
+| 04 | Language support | Display Hindi and English on captain tablets. Display Hindi first on kitchen station screens. | Confirmed |
+| 05 | Duplicate operator | Retain the first confirmed operator entry and merge the duplicate second entry. Preserve both source-row outcomes in the import report. | Confirmed |
+
+---
+
+## 2026-12-14 · Pending Business Assumptions
+
+The following proposals require further client confirmation.
+
+| ID | Requirement | Proposed Behaviour | Status |
+| --- | --- | --- | --- |
+| 06 | MRP corrections | Enforce the printed price ceiling. Record import corrections and hold unverifiable prices for review. | Pending |
+| 07 | Duplicate menu records | Retain original references, merge verified duplicates and assign separate identifiers to conflicting records. | Pending |
+| 08 | Missing prices | Use the base rate where an area-specific price is missing and preserve inactive records. | Pending |
+| 09 | Operator discounts | Restrict discounts to eligible meals and configure complimentary items according to confirmed agreements. | Pending |
+| 10 | Passenger billing | Apply agreed rates to meals served up to the declared passenger count. Apply menu prices to excess meals. | Pending |
+| 11 | Additional purchases | Exclude separately settled extras from the outstanding group balance. | Pending |
+| 12 | Kitchen station mapping | Standardise station aliases and separate counter fulfilment from kitchen preparation. | Pending |
+
+Pending assumptions must not be treated as approved business rules.
+
+---
+
+## 2026-12-16 · Initial Design Submission
+
+The initial Phase 1 design document was submitted to the
+client for review.
+
+The document covered:
+
+- Company and outlet management
+- Staff authentication and role-based access
+- Captain ordering workflow
+- Offline order handling
+- Kitchen station routing
+- Menu management and billing principles
+
+The client acknowledged receipt and requested further review
+before providing written approval.
+
+---
+
+## 2026-12-17 · Design Revisions
+
+The design document was revised following client feedback.
+
+### Offline Order Persistence
+
+- Store each offline order in persistent tablet storage.
+- Assign a unique identifier to every order.
+- Preserve pending orders after application closure,
+  device shutdown or restart.
+- Restore pending orders when the application reopens.
+- Synchronise pending orders oldest first when online.
+- Reuse the original order identifier during retries.
+- Prevent duplicate orders and kitchen tickets.
+- Mark orders as sent only after server acknowledgement.
+
+### Waiting Order Indicators
+
+- Display an amber "Waiting - not sent" badge.
+- Display the table number, order time and ordered items.
+- Show the total pending order count at the top of the screen.
+- Update the waiting count after successful acknowledgement.
+
+### Additional Design Coverage
+
+- Data model and entity relationships
+- Menu and operator workbook import
+- Row-level validation and reconciliation
+- Measurable acceptance targets
+- Operational risks and mitigation measures
+
+---
+
+## 2026-12-17 · Written Design Approval
+
+| Field | Details |
 | --- | --- |
-| 01 | Store offline orders locally on the captain tablet. Display waiting orders clearly and replay them in order with duplicate protection when connectivity returns. No local network relay is used. The captain verbally communicates orders to the kitchen window. |
-| 02 | Apply priority at the designated station only. Use arrival order elsewhere. |
-| 03 | Evaluate a scoped pricing rule without changing base prices. |
-| 04 | Use bilingual ordering screens and place the preferred language first on kitchen displays. |
-| 05 | Consolidate the confirmed duplicate operator using the authoritative source row. Preserve both import outcomes. |
+| Design | TableTurn Phase 1 System Design |
+| Initial submission | 16 December 2026 |
+| Revised submission | 17 December 2026 |
+| Approval received | 17 December 2026 |
+| Approval method | Written confirmation through the client workspace |
+| Design status | Approved |
+| Pending decision references | 06–12 |
+| Development beyond first slice | Awaiting separate written approval |
 
-## 2026-12-14 · Proposals awaiting confirmation
+The client approved the revised Phase 1 design, including
+offline order persistence, duplicate prevention, visible
+waiting indicators and the previously confirmed requirements.
 
-| ID | Proposed behaviour |
-| --- | --- |
-| 06 | Enforce the printed price ceiling. Log import corrections and hold unverifiable prices. |
-| 07 | Retain source references, merge verified duplicates and separate conflicting identities. |
-| 08 | Use the base rate for missing area prices and preserve inactive records. |
-| 09 | Restrict discounts to eligible meals and configure complimentary items per agreement. |
-| 10 | Apply agreed rates to meals served up to the declared count. Use menu prices for excess meals. |
-| 11 | Exclude separately settled extras from the outstanding group balance. |
-| 12 | Normalise station aliases and separate counter fulfilment from kitchen preparation. |
+The approval evidence is to be retained in the restricted
+project Documents folder.
 
-First-slice design approval remains pending. Add a dated entry for each subsequent decision and link the relevant implementation pull request when available.
+---
+
+## First-Slice Development Scope
+
+The first working slice covers:
+
+- Company and outlet setup
+- Staff authentication
+- Role-based access control
+- Company data isolation
+- Basic captain order placement
+- Delivery of one order to the assigned kitchen station
+
+### Expected Demonstration
+
+A captain signs in, accesses an assigned outlet, places
+a table order and successfully delivers the corresponding
+ticket to the kitchen station.
+
+**Target date:** 22 December 2026
+
+Development beyond the first slice requires separate
+written approval from the client.
+
+---
+
+## Decision Management
+
+- Record future client decisions with their confirmation date.
+- Maintain unique decision reference numbers.
+- Update pending assumptions only after client confirmation.
+- Link relevant implementation pull requests when available.
+- Maintain confidential documents outside the public repository.
+- Submit documentation changes through reviewed pull requests.
