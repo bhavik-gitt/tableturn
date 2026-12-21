@@ -2,7 +2,7 @@
 
 **Project:** TableTurn Phase 1 – Ordering and Kitchen Core  
 **Team:** Team 8 – Web Development  
-**Last Updated:** 17 December 2026
+**Last Updated:** 21 December 2026
 
 ## Purpose
 
@@ -146,8 +146,7 @@ written approval from the client.
 
 ## 2026-12-21 · Kitchen Priority Reconfirmation
 
-**Reference:** Decision 02
-**Status:** Confirmed
+Decision 02 remains confirmed.
 
 - Bus tickets receive priority exclusively at the Tandoor station.
 - Bread batch counts remain applicable.
@@ -159,26 +158,24 @@ written approval from the client.
 
 ## 2026-12-21 · CR-01 – Bus Meal Pre-booking
 
-**Status:** Approved
-**Target release:** January 2027
-**Estimated effort:** 5 person-days
-**Risk level:** Medium
+| Release | Status | Estimated effort | Risk |
+| --- | --- | --- | --- |
+| January 2027 | Approved | 5 person-days | Medium |
 
 ### Approved Scope
 
 - Staff manually enter each pre-booking.
 - Required booking information includes operator, bus number,
   outlet, passenger count, meal quantity and expected arrival time.
-- Kitchen displays show upcoming bookings within 60 minutes.
+- Each outlet’s kitchen display lists bookings due in the next 60 minutes.
 
 ### Offline Behaviour
 
-- Preserve offline bookings in persistent tablet storage.
-- Display a visible Waiting – not sent indicator.
-- Synchronise pending bookings with duplicate protection.
-- Kitchen displays show an Offline – updates pending warning
-  when connectivity is lost.
-- Refresh booking information after reconnection.
+- The tablet keeps each booking through app restarts and power loss until the server confirms receipt.
+- An amber **Waiting – not sent** badge identifies each unconfirmed booking. The count at the top includes all waiting bookings.
+- The kitchen cannot see a booking stored only on an offline tablet. Staff relay urgent bookings verbally.
+- If the kitchen display loses its connection, it keeps the last received bookings visible and shows **Offline – updates pending**.
+- On reconnection, the tablet retries oldest first using the same unique booking ID to prevent duplicates. The kitchen refreshes its list and flags overdue bookings awaiting arrival confirmation.
 
 ### Release Scope Adjustment
 
@@ -190,8 +187,9 @@ written approval from the client.
 | R26 – Owner's live dashboard | Fully deferred |
 | Automatic WhatsApp integration | Excluded |
 
-No live sales dashboard functionality will be delivered
-to the owner in the January release.
+In January, the owner receives shift and daily summaries for each outlet and the group.
+All live sales reporting, both per outlet and combined, is deferred.
+Live kitchen displays and order updates remain in scope.
 
 ### Risk Management
 
@@ -204,8 +202,8 @@ to the owner in the January release.
 
 Written client approval received on 21 December 2026.
 
-Approval evidence is retained separately in the restricted
-project workspace once archived.
+Keep approval evidence in the restricted project Documents folder.
+CR-01 changes the January release scope. The separate approval requirement for work beyond the first slice still applies.
 
 Pending business assumptions 06–12 remain unchanged.
 
@@ -219,5 +217,3 @@ Pending business assumptions 06–12 remain unchanged.
 - Link relevant implementation pull requests when available.
 - Maintain confidential documents outside the public repository.
 - Submit documentation changes through reviewed pull requests.
-
-
