@@ -144,6 +144,73 @@ written approval from the client.
 
 ---
 
+## 2026-12-21 · Kitchen Priority Reconfirmation
+
+**Reference:** Decision 02
+**Status:** Confirmed
+
+- Bus tickets receive priority exclusively at the Tandoor station.
+- Bread batch counts remain applicable.
+- All other kitchen stations, including curries, follow
+  first-come, first-served ordering.
+- No additional station-wide priority changes are required.
+
+---
+
+## 2026-12-21 · CR-01 – Bus Meal Pre-booking
+
+**Status:** Approved
+**Target release:** January 2027
+**Estimated effort:** 5 person-days
+**Risk level:** Medium
+
+### Approved Scope
+
+- Staff manually enter each pre-booking.
+- Required booking information includes operator, bus number,
+  outlet, passenger count, meal quantity and expected arrival time.
+- Kitchen displays show upcoming bookings within 60 minutes.
+
+### Offline Behaviour
+
+- Preserve offline bookings in persistent tablet storage.
+- Display a visible Waiting – not sent indicator.
+- Synchronise pending bookings with duplicate protection.
+- Kitchen displays show an Offline – updates pending warning
+  when connectivity is lost.
+- Refresh booking information after reconnection.
+
+### Release Scope Adjustment
+
+| Requirement | Decision |
+|---|---|
+| CR-01 – Bus meal pre-booking | Included |
+| R25 – Shift and daily summaries | Retained |
+| Billing and payment records | Retained |
+| R26 – Owner's live dashboard | Fully deferred |
+| Automatic WhatsApp integration | Excluded |
+
+No live sales dashboard functionality will be delivered
+to the owner in the January release.
+
+### Risk Management
+
+- Validate booking information.
+- Prevent duplicate booking creation.
+- Handle delayed arrivals and cancellations.
+- Confirm arrivals before creating billable orders.
+
+### Approval Record
+
+Written client approval received on 21 December 2026.
+
+Approval evidence is retained separately in the restricted
+project workspace once archived.
+
+Pending business assumptions 06–12 remain unchanged.
+
+---
+
 ## Decision Management
 
 - Record future client decisions with their confirmation date.
@@ -152,3 +219,5 @@ written approval from the client.
 - Link relevant implementation pull requests when available.
 - Maintain confidential documents outside the public repository.
 - Submit documentation changes through reviewed pull requests.
+
+
