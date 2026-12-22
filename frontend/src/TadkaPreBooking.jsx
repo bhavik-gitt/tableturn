@@ -3,10 +3,10 @@ import { useState, useEffect, useMemo } from "react";
 /* ---------- Bilingual text (EN / HI). Add more keys as needed ---------- */
 const T = {
   en: {
-    app: "Tadka Express", sub: "Restaurant Management System",
+    app: "TableTurn", sub: "Demo only · No server connected",
     tabs: { list: "Bookings", new: "New booking", kitchen: "Kitchen" },
-    offline: "Offline. Changes will sync when you reconnect.",
-    waiting: "Waiting to sync", synced: "Synced", syncNow: "Sync now",
+    offline: "Offline – updates pending",
+    waiting: "Waiting – not sent", synced: "Sample", outlet: "Outlet", failed: "Could not save on this device.",
     operator: "Operator name", vehicle: "Vehicle", bus: "Bus", car: "Car",
     vehNo: "Vehicle number", pax: "Passengers", thalis: "Thalis to prepare",
     arrival: "Expected arrival", notes: "Notes (optional)",
@@ -18,13 +18,13 @@ const T = {
     kEmpty: "Nothing arriving in the next 60 minutes.",
     kTitle: "Arriving in the next 60 minutes",
     tandoor: "Bus priority: Tandoor station only",
-    required: "Fill this in", paxErr: "Enter 1 or more", cancelled: "Cancelled", arrivedS: "Arrived",
+    required: "Fill this in", paxErr: "Enter a positive whole number", cancelled: "Cancelled", arrivedS: "Arrived",
   },
   hi: {
-    app: "तड़का एक्सप्रेस", sub: "रेस्टोरेंट मैनेजमेंट सिस्टम",
+    app: "TableTurn", sub: "केवल डेमो · सर्वर नहीं जुड़ा है",
     tabs: { list: "बुकिंग", new: "नई बुकिंग", kitchen: "किचन" },
-    offline: "ऑफ़लाइन। नेटवर्क आने पर बदलाव सिंक होंगे।",
-    waiting: "सिंक का इंतज़ार", synced: "सिंक हो गया", syncNow: "अभी सिंक करें",
+    offline: "ऑफ़लाइन – अपडेट बाकी हैं / Offline – updates pending",
+    waiting: "प्रतीक्षा में – नहीं भेजा", synced: "नमूना", outlet: "शाखा", failed: "इस डिवाइस पर सेव नहीं हुआ।",
     operator: "ऑपरेटर का नाम", vehicle: "वाहन", bus: "बस", car: "कार",
     vehNo: "वाहन नंबर", pax: "यात्री", thalis: "तैयार करने वाली थाली",
     arrival: "पहुँचने का समय", notes: "नोट (वैकल्पिक)",
@@ -36,26 +36,42 @@ const T = {
     kEmpty: "अगले 60 मिनट में कोई नहीं आ रहा।",
     kTitle: "अगले 60 मिनट में आने वाले",
     tandoor: "बस प्राथमिकता: सिर्फ़ तंदूर स्टेशन",
-    required: "यह भरें", paxErr: "1 या अधिक लिखें", cancelled: "रद्द", arrivedS: "पहुँच गए",
+    required: "यह भरें", paxErr: "धनात्मक पूर्ण संख्या लिखें", cancelled: "रद्द", arrivedS: "पहुँच गए",
   },
 };
 
 const mins = (m) => new Date(Date.now() + m * 60000);
 const SEED = [
-  { id: 1, operator: "Mountain Riders", type: "bus", vehNo: "HP 01 A 4821", pax: 32, thalis: 30, at: mins(25), notes: "", status: "booked", sync: "synced" },
-  { id: 2, operator: "Vaishno Travels", type: "bus", vehNo: "JK 02 B 1107", pax: 24, thalis: 24, at: mins(48), notes: "Two jain meals", status: "booked", sync: "synced" },
-  { id: 3, operator: "Royal Coaches", type: "bus", vehNo: "PB 10 C 9034", pax: 40, thalis: 38, at: mins(140), notes: "", status: "booked", sync: "synced" },
+  { id: 1, outlet: "Demo A", operator: "Mountain Riders", type: "bus", vehNo: "HP 01 A 4821", pax: 32, thalis: 30, at: mins(25), notes: "", status: "booked", sync: "synced" },
+  { id: 2, outlet: "Demo A", operator: "Vaishno Travels", type: "bus", vehNo: "JK 02 B 1107", pax: 24, thalis: 24, at: mins(48), notes: "Two jain meals", status: "booked", sync: "synced" },
+  { id: 3, outlet: "Demo B", operator: "Royal Coaches", type: "bus", vehNo: "PB 10 C 9034", pax: 40, thalis: 38, at: mins(140), notes: "", status: "booked", sync: "synced" },
 ];
 
 const toLocalInput = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 const fmt = (d) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const minsLeft = (d) => Math.round((d.getTime() - Date.now()) / 60000);
 
+// One simulated outlet at a time. The kitchen shows only the received sample snapshot.
+const storageKey = "tableturn:booking-demo:v1";
+function loadDemo() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey));
+    if (!saved) return { received: SEED, items: SEED };
+    const restore = rows => rows.map(row => ({ ...row, at: new Date(row.at) }));
+    return { received: restore(saved.received), items: restore(saved.items) };
+  } catch {
+    return null;
+  }
+}
+
 export default function TadkaPreBooking() {
   const [lang, setLang] = useState("en");
   const [tab, setTab] = useState("list");
   const [online, setOnline] = useState(typeof navigator === "undefined" ? true : navigator.onLine);
-  const [items, setItems] = useState(SEED);
+  const [demo, setDemo] = useState(loadDemo);
+  const [failed, setFailed] = useState(false);
+  const [outlet, setOutlet] = useState("Demo A");
+  const items = demo?.items || [];
   const [editing, setEditing] = useState(null);
   const [, tick] = useState(0);
   const t = T[lang];
@@ -72,19 +88,32 @@ export default function TadkaPreBooking() {
     () => items.filter((b) => b.status === "booked").sort((a, b) => a.at - b.at),
     [items]
   );
-  const kitchen = upcoming.filter((b) => minsLeft(b.at) <= 60);
+  if (!demo) return <p role="alert" style={{color:"white"}}>{t.failed}</p>;
+  const now = Date.now();
+  const kitchen = demo.received.filter(b => b.outlet === outlet && b.status === "booked"
+    && b.at.getTime() <= now + 3600000).sort((a,b) => a.at - b.at);
 
-  const save = (data) => {
-    const sync = online ? "synced" : "waiting";
-    setItems((list) =>
-      data.id
-        ? list.map((b) => (b.id === data.id ? { ...b, ...data, sync } : b))
-        : [...list, { ...data, id: Date.now(), status: "booked", sync }]
-    );
-    setEditing(null); setTab("list");
+  // This preview has no booking API. Keep local changes pending, even when online.
+  function persist(nextItems) {
+    const next = { ...demo, items: nextItems };
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+      setDemo(next);
+      setFailed(false);
+      return true;
+    } catch {
+      setFailed(true);
+      return false;
+    }
+  }
+  const patch = (id, changes) => persist(items.map(b => b.id === id
+    ? { ...b, ...changes, sync: "waiting" } : b));
+  const save = data => {
+    const ok = data.id ? patch(data.id, data) : persist([...items, {
+      ...data, id: crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"), status: "booked", sync: "waiting"
+    }]);
+    if (ok) { setEditing(null); setTab("list"); }
   };
-  const patch = (id, p) => setItems((l) => l.map((b) => (b.id === id ? { ...b, ...p, sync: online ? "synced" : "waiting" } : b)));
-  const syncAll = () => setItems((l) => l.map((b) => ({ ...b, sync: "synced" })));
 
   return (
     <div className="tx">
@@ -102,16 +131,17 @@ export default function TadkaPreBooking() {
         </div>
       </header>
 
+      {failed && <p role="alert">{t.failed}</p>}
       {!online && <div className="banner" role="status">{t.offline}</div>}
-      {online && pending > 0 && (
+      {pending > 0 && (
         <div className="banner ok" role="status">
-          {pending} {t.waiting} <button className="ghost" onClick={syncAll}>{t.syncNow}</button>
+          {pending} {t.waiting}
         </div>
       )}
 
       <nav>
         {["list", "new", "kitchen"].map((k) => (
-          <button key={k} className={tab === k ? "act" : ""} onClick={() => { setTab(k); if (k !== "new") setEditing(null); }}>
+          <button key={k} className={tab === k ? "act" : ""} onClick={() => { setTab(k); if (k === "kitchen" && tab !== k) setLang("hi"); if (k !== "new") setEditing(null); }}>
             {t.tabs[k]}
           </button>
         ))}
@@ -121,21 +151,24 @@ export default function TadkaPreBooking() {
         {tab === "new" && <BookingForm key={editing?.id || "new"} t={t} initial={editing} onSave={save}
           onDiscard={() => { setEditing(null); setTab("list"); }} />}
         {tab === "list" && (
-          <BookingList t={t} items={upcoming} patch={patch}
+          <BookingList t={t} items={[...upcoming, ...items.filter(b => b.status !== "booked" && b.sync === "waiting")]} patch={patch}
             onEdit={(b) => { setEditing(b); setTab("new"); }} />
         )}
         {tab === "kitchen" && (
           <section>
             <h2>{t.kTitle}</h2>
+            <label>{t.outlet}<select value={outlet} onChange={e => setOutlet(e.target.value)}>
+              <option>Demo A</option><option>Demo B</option>
+            </select></label>
             <p className="note">{t.tandoor}</p>
             {kitchen.length === 0 && <p className="empty">{t.kEmpty}</p>}
             {kitchen.map((b) => (
               <article key={b.id} className="card kitchen">
-                <div className="big">{Math.max(minsLeft(b.at), 0)}<small> min</small></div>
+                <div className="big">{b.at.getTime() < now ? <small>{t.overdue}</small> : <>{Math.ceil((b.at - now)/60000)}<small>{lang === "hi" ? " मिनट" : " min"}</small></>}</div>
                 <div>
                   <strong>{b.operator}</strong>
-                  <div className="muted">{t[b.type]} · {b.vehNo} · {fmt(b.at)}</div>
-                  <div>{b.thalis} thalis · {b.pax} {t.pax.toLowerCase()}</div>
+                  <div className="muted">{b.outlet} · {t[b.type]} · {b.vehNo} · {fmt(b.at)}</div>
+                  <div>{b.thalis} {t === T.hi ? "थाली" : "thalis"} · {b.pax} {t.pax.toLowerCase()}</div>
                   {b.notes && <div className="muted">{b.notes}</div>}
                 </div>
               </article>
@@ -162,19 +195,19 @@ function BookingList({ t, items, patch, onEdit }) {
               <strong>{b.operator}</strong>
               <span className={"tag " + b.sync}>{b.sync === "waiting" ? t.waiting : t.synced}</span>
             </div>
-            <div className="muted">{t[b.type]} · {b.vehNo}</div>
+            <div className="muted">{b.outlet} · {t[b.type]} · {b.vehNo}</div>
             <div className="between">
-              <span>{fmt(b.at)} · {b.thalis} thalis · {b.pax} {t.pax.toLowerCase()}</span>
+              <span>{fmt(b.at)} · {b.thalis} {t === T.hi ? "थाली" : "thalis"} · {b.pax} {t.pax.toLowerCase()}</span>
               <span className={m < 0 ? "late" : "muted"}>{m < 0 ? t.overdue : t.inMin(m)}</span>
             </div>
             {b.notes && <div className="muted">{b.notes}</div>}
 
-            {arriveId === b.id ? (
+            {b.status !== "booked" ? <strong>{b.status === "cancelled" ? t.cancelled : t.arrivedS}</strong> : arriveId === b.id ? (
               <div className="inline">
                 <label>{t.actualPax}
                   <input type="number" min="1" value={actual} onChange={(e) => setActual(e.target.value)} />
                 </label>
-                <button className="primary" disabled={!(+actual > 0)}
+                <button className="primary" disabled={!positive(actual)}
                   onClick={() => { patch(b.id, { status: "arrived", actualPax: +actual }); setArriveId(null); }}>
                   {t.confirmArrival}
                 </button>
@@ -198,9 +231,18 @@ function BookingList({ t, items, patch, onEdit }) {
   );
 }
 
+const positive = value => Number.isSafeInteger(+value) && +value > 0;
+
+function Field({ label, error, ...rest }) {
+  return <label>{label}
+    <input aria-invalid={!!error} {...rest} />
+    {error && <span className="err">{error}</span>}
+  </label>;
+}
+
 function BookingForm({ t, initial, onSave, onDiscard }) {
   const [f, setF] = useState(initial ? { ...initial, at: toLocalInput(initial.at) } : {
-    operator: "", type: "bus", vehNo: "", pax: "", thalis: "", at: toLocalInput(mins(90)), notes: "",
+    operator: "", outlet: "", type: "bus", vehNo: "", pax: "", thalis: "", at: toLocalInput(mins(90)), notes: "",
   });
   const [err, setErr] = useState({});
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -209,37 +251,34 @@ function BookingForm({ t, initial, onSave, onDiscard }) {
     e.preventDefault();
     const er = {};
     if (!f.operator.trim()) er.operator = t.required;
+    if (!f.outlet) er.outlet = t.required;
     if (!f.vehNo.trim()) er.vehNo = t.required;
-    if (!(+f.pax > 0)) er.pax = t.paxErr;
-    if (!(+f.thalis > 0)) er.thalis = t.paxErr;
+    if (!positive(f.pax)) er.pax = t.paxErr;
+    if (!positive(f.thalis)) er.thalis = t.paxErr;
     if (!f.at) er.at = t.required;
     setErr(er);
     if (Object.keys(er).length) return;
     onSave({ ...f, id: initial?.id, pax: +f.pax, thalis: +f.thalis, at: new Date(f.at) });
   };
 
-  const Field = ({ k, label, ...rest }) => (
-    <label>{label}
-      <input value={f[k]} onChange={set(k)} aria-invalid={!!err[k]} {...rest} />
-      {err[k] && <span className="err">{err[k]}</span>}
-    </label>
-  );
+  const field = k => ({ value: f[k], onChange: set(k), error: err[k] });
 
   return (
     <form onSubmit={submit} noValidate>
-      <Field k="operator" label={t.operator} />
-      <div className="seg" role="radiogroup" aria-label={t.vehicle}>
-        {["bus", "car"].map((v) => (
-          <button type="button" key={v} className={f.type === v ? "act" : ""} onClick={() => setF({ ...f, type: v })}>{t[v]}</button>
-        ))}
-      </div>
-      <Field k="vehNo" label={t.vehNo} />
+      <Field {...field("operator")} label={t.operator} />
+      <label>{t.outlet}
+        <select value={f.outlet} onChange={set("outlet")} aria-invalid={!!err.outlet}>
+          <option value="">—</option><option>Demo A</option><option>Demo B</option>
+        </select>
+        {err.outlet && <span className="err">{err.outlet}</span>}
+      </label>
+      <Field {...field("vehNo")} label={t.bus + " · " + t.vehNo} />
       <div className="two">
-        <Field k="pax" label={t.pax} type="number" min="1" inputMode="numeric" />
-        <Field k="thalis" label={t.thalis} type="number" min="1" inputMode="numeric" />
+        <Field {...field("pax")} label={t.pax} type="number" min="1" inputMode="numeric" />
+        <Field {...field("thalis")} label={t.thalis} type="number" min="1" inputMode="numeric" />
       </div>
-      <Field k="at" label={t.arrival} type="datetime-local" />
-      <Field k="notes" label={t.notes} />
+      <Field {...field("at")} label={t.arrival} type="datetime-local" />
+      <Field {...field("notes")} label={t.notes} />
       <button className="primary wide" type="submit">{initial ? t.update : t.save}</button>
       {initial && <button className="ghost wide" type="button" onClick={onDiscard}>{t.cancelEdit}</button>}
     </form>
@@ -280,7 +319,8 @@ const css = `
 .tx .inline label{flex:1;min-width:140px}
 .tx form{display:grid;gap:14px}
 .tx label{display:grid;gap:6px;font-size:14px;color:var(--mute)}
-.tx input{min-height:48px;padding:0 12px;border-radius:6px;border:1px solid var(--line);background:#120f0b;color:var(--ink);font:inherit}
+.tx *{min-width:0;overflow-wrap:anywhere}
+.tx input,.tx select{width:100%;min-height:48px;padding:0 12px;border-radius:6px;border:1px solid var(--line);background:#120f0b;color:var(--ink);font:inherit}
 .tx input[aria-invalid=true]{border-color:var(--chili)}
 .tx .err{color:#ff9c8c;font-size:13px}
 .tx .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
