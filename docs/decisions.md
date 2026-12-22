@@ -2,7 +2,7 @@
 
 **Project:** TableTurn Phase 1 – Ordering and Kitchen Core  
 **Team:** Team 8 – Web Development  
-**Last Updated:** 17 December 2026
+**Last Updated:** 22 December 2026
 
 ## Purpose
 
@@ -141,6 +141,85 @@ ticket to the kitchen station.
 
 Development beyond the first slice requires separate
 written approval from the client.
+
+---
+
+## 2026-12-21 · Kitchen Priority Reconfirmation
+
+Decision 02 remains confirmed.
+
+- Bus tickets receive priority exclusively at the Tandoor station.
+- Bread batch counts remain applicable.
+- All other kitchen stations, including curries, follow
+  first-come, first-served ordering.
+- No additional station-wide priority changes are required.
+
+---
+
+## 2026-12-21 · CR-01 – Bus Meal Pre-booking
+
+| Release | Status | Estimated effort | Risk |
+| --- | --- | --- | --- |
+| January 2027 | Approved | 5 person-days | Medium |
+
+### Approved Scope
+
+- Staff manually enter each pre-booking.
+- Required booking information includes operator, bus number,
+  outlet, passenger count, meal quantity and expected arrival time.
+- Each outlet’s kitchen display lists bookings due in the next 60 minutes.
+
+### Offline Behaviour
+
+- The tablet keeps each booking through app restarts and power loss until the server confirms receipt.
+- An amber **Waiting – not sent** badge identifies each unconfirmed booking. The count at the top includes all waiting bookings.
+- The kitchen cannot see a booking stored only on an offline tablet. Staff relay urgent bookings verbally.
+- If the kitchen display loses its connection, it keeps the last received bookings visible and shows **Offline – updates pending**.
+- On reconnection, the tablet retries oldest first using the same unique booking ID to prevent duplicates. The kitchen refreshes its list and flags overdue bookings awaiting arrival confirmation.
+
+### Engineering notes · 22 December 2026
+
+The tablet generates a unique ID on first save and persists it with the booking before showing success. The server enforces uniqueness within the company. A retry after a lost acknowledgement returns the existing booking without creating another. Conflicting data for the same ID requires review.
+
+Proposed allocation within the five person-days, assuming shared offline ordering infrastructure is available:
+
+- Manual entry and validation — 1 day
+- Booking API and duplicate prevention — 1 day
+- Offline storage, recovery and replay — 1 day
+- Kitchen list and connection warning — 1 day
+- Integration tests including restart and lost acknowledgements — 1 day
+
+Reassess the estimate if the shared queue is unavailable.
+
+### Release Scope Adjustment
+
+| Requirement | Decision |
+|---|---|
+| CR-01 – Bus meal pre-booking | Included |
+| R25 – Shift and daily summaries | Retained |
+| Billing and payment records | Retained |
+| R26 – Owner's live dashboard | Fully deferred |
+| Automatic WhatsApp integration | Excluded |
+
+In January, the owner receives shift and daily summaries for each outlet and the group.
+All live sales reporting, both per outlet and combined, is deferred.
+Live kitchen displays and order updates remain in scope.
+
+### Risk Management
+
+- Validate booking information.
+- Prevent duplicate booking creation.
+- Handle delayed arrivals and cancellations.
+- Confirm arrivals before creating billable orders.
+
+### Approval Record
+
+Written client approval received on 21 December 2026.
+
+Keep approval evidence in the restricted project Documents folder.
+CR-01 changes the January release scope. The separate approval requirement for work beyond the first slice still applies.
+
+Pending business assumptions 06–12 remain unchanged.
 
 ---
 
