@@ -2,7 +2,7 @@
 
 **Project:** TableTurn Phase 1 – Ordering and Kitchen Core  
 **Team:** Team 8 – Web Development  
-**Last Updated:** 21 December 2026
+**Last Updated:** 22 December 2026
 
 ## Purpose
 
@@ -176,6 +176,20 @@ Decision 02 remains confirmed.
 - The kitchen cannot see a booking stored only on an offline tablet. Staff relay urgent bookings verbally.
 - If the kitchen display loses its connection, it keeps the last received bookings visible and shows **Offline – updates pending**.
 - On reconnection, the tablet retries oldest first using the same unique booking ID to prevent duplicates. The kitchen refreshes its list and flags overdue bookings awaiting arrival confirmation.
+
+### Engineering notes · 22 December 2026
+
+The tablet generates a unique ID on first save and persists it with the booking before showing success. The server enforces uniqueness within the company. A retry after a lost acknowledgement returns the existing booking without creating another. Conflicting data for the same ID requires review.
+
+Proposed allocation within the five person-days, assuming shared offline ordering infrastructure is available:
+
+- Manual entry and validation — 1 day
+- Booking API and duplicate prevention — 1 day
+- Offline storage, recovery and replay — 1 day
+- Kitchen list and connection warning — 1 day
+- Integration tests including restart and lost acknowledgements — 1 day
+
+Reassess the estimate if the shared queue is unavailable.
 
 ### Release Scope Adjustment
 
