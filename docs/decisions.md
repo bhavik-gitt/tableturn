@@ -2,7 +2,7 @@
 
 **Project:** TableTurn Phase 1 – Ordering and Kitchen Core  
 **Team:** Team 8 – Web Development  
-**Last Updated:** 22 December 2026
+**Last Updated:** 27 December 2026
 
 ## Purpose
 
@@ -22,7 +22,7 @@ in the restricted project workspace.
 | --- | --- | --- | --- |
 | 01 | Offline ordering | Store orders locally on the captain tablet. Display waiting orders clearly and synchronise them in order with duplicate protection. No local network relay is used. The captain verbally communicates orders to the kitchen window. | Confirmed |
 | 02 | Kitchen priority | Prioritise bus tickets only at the Tandoor station. Maintain running bread counts. Other stations follow first-come, first-served ordering. | Confirmed |
-| 03 | Pricing rules | Apply the confirmed outlet, seating-area and category-specific pricing rule without modifying stored base prices. | Confirmed |
+| 03 | Pricing rules | Add ₹10 per Curry item only when the outlet is Murthal and the seating area is AC hall. For example, a ₹100 curry costs ₹110 there. In open seating, at any other outlet, or for another category, this surcharge is zero. Keep base rates unchanged. | Confirmed |
 | 04 | Language support | Display Hindi and English on captain tablets. Display Hindi first on kitchen station screens. | Confirmed |
 | 05 | Duplicate operator | Retain the first confirmed operator entry and merge the duplicate second entry. Preserve both source-row outcomes in the import report. | Confirmed |
 
@@ -38,7 +38,7 @@ The following proposals require further client confirmation.
 | 07 | Duplicate menu records | Retain original references, merge verified duplicates and assign separate identifiers to conflicting records. | Pending |
 | 08 | Missing prices | Use the base rate where an area-specific price is missing and preserve inactive records. | Pending |
 | 09 | Operator discounts | Restrict discounts to eligible meals and configure complimentary items according to confirmed agreements. | Pending |
-| 10 | Passenger billing | Apply agreed rates to meals served up to the declared passenger count. Apply menu prices to excess meals. | Pending |
+| 10 | Passenger billing | Proposed only. Bill meals actually served up to the declared count at the agreed rate. If 30 are declared and 25 served, charge for 25. Apply menu prices to excess meals. Await written confirmation before implementation. | Pending |
 | 11 | Additional purchases | Exclude separately settled extras from the outstanding group balance. | Pending |
 | 12 | Kitchen station mapping | Standardise station aliases and separate counter fulfilment from kitchen preparation. | Pending |
 
