@@ -6,7 +6,7 @@ services:
     region: singapore
     autoDeployTrigger: "off"
     buildCommand: npm ci --include=dev && npm run generate && npm run build
-    startCommand: npm run migrate && npm start
+    startCommand: npm run migrate && npm run seed -w api -- --staging && npm start
     healthCheckPath: /api/v1/health
     envVars:
       - key: NODE_VERSION
