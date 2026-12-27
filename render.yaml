@@ -2,12 +2,23 @@ services:
   - type: web
     name: tableturn-first-slice
     runtime: node
-    autoDeploy: false
-    buildCommand: npm ci && npm run generate && npm run build
+    plan: free
+    region: singapore
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --include=dev && npm run generate && npm run build
     startCommand: npm run migrate && npm start
     healthCheckPath: /api/v1/health
     envVars:
       - key: NODE_VERSION
         value: 22.24.0
       - key: DATABASE_URL
-        sync: false
+        fromDatabase:
+          name: tableturn-staging-db
+          property: connectionString
+
+databases:
+  - name: tableturn-staging-db
+    plan: free
+    region: singapore
+    postgresMajorVersion: "16"
+    ipAllowList: []
