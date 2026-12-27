@@ -1,0 +1,87 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Company {
+  id      String   @id
+  name    String
+  outlets Outlet[]
+}
+
+model Outlet {
+  id        String    @id
+  name      String
+  companyId String
+  company   Company   @relation(fields: [companyId], references: [id])
+  stations  Station[]
+  staff     Staff[]
+}
+
+model Station {
+  id       String   @id
+  name     String
+  outletId String
+  outlet   Outlet   @relation(fields: [outletId], references: [id])
+  menu     Item[]
+  tickets  Ticket[]
+  workers  Staff[]
+
+  @@unique([id, outletId])
+}
+
+enum Role {
+  CAPTAIN
+  KITCHEN
+}
+
+model Staff {
+  id        String    @id
+  outletId  String
+  outlet    Outlet    @relation(fields: [outletId], references: [id])
+  role      Role
+  stationId String?
+  station   Station?  @relation(fields: [stationId, outletId], references: [id, outletId])
+  pinHash   String
+  sessions  Session[]
+  orders    Ticket[]
+
+  @@unique([id, outletId])
+}
+
+model Session {
+  digest  String   @id
+  staffId String
+  staff   Staff    @relation(fields: [staffId], references: [id])
+  expires DateTime
+}
+
+model Item {
+  id         String  @id
+  name       String
+  hindi      String
+  pricePaise Int
+  stationId  String
+  station    Station @relation(fields: [stationId], references: [id])
+}
+
+model Ticket {
+  id         String   @id @default(uuid())
+  clientId   String
+  staffId    String
+  outletId   String
+  stationId  String
+  staff      Staff    @relation(fields: [staffId, outletId], references: [id, outletId])
+  station    Station  @relation(fields: [stationId, outletId], references: [id, outletId])
+  tableNo    Int
+  lines      Json
+  totalPaise Int
+  createdAt  DateTime @default(now())
+
+  @@unique([outletId, clientId])
+  @@index([stationId, createdAt])
+}
