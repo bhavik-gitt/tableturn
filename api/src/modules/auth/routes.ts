@@ -23,7 +23,23 @@ api.post('/auth/login',async(req,res)=>{
   if(!current)return res.sendStatus(401);
   res.json({token,user:current.staff});
 });
+// Guest links authorize only menu reads and order placement for one table.
+api.use(['/table','/outlets','/orders'],async(req,res,next)=>{
+  const token=req.get('authorization')?.match(/^Bearer (table_[a-f0-9]{64})$/)?.[1];
+  if(!token)return next();
+  const link=await db.tableLink.findFirst({where:{digest:digest(token),expires:{gt:new Date()},staff:{active:true}},
+    include:{staff:{select:{outlet:{select:{name:true}}}}}});
+  if(!link)return res.sendStatus(401);
+  res.locals.user={role:'GUEST',id:link.staffId,outletId:link.outletId,tableNo:link.tableNo,outlet:link.staff.outlet};
+  next();
+});
+api.get('/table',(_req,res)=>{
+  const user=res.locals.user;
+  if(!user)return res.sendStatus(401);
+  res.json({...user,id:'table-'+user.tableNo});
+});
 api.use(['/staff','/auth/logout','/outlets','/orders','/kitchen'],async(req,res,next)=>{
+  if(res.locals.user?.role==='GUEST')return next();
   const current=await session(req.get('authorization')?.match(/^Bearer (.+)$/)?.[1]||'');
   if(!current)return res.sendStatus(401);
   res.locals.user=current.staff;
