@@ -75,6 +75,23 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
  assert.equal((await call(query,ka)).status,401);
  assert.equal((await call('auth/login','',{id:a+'k',pin:'0345'})).status,401);
  assert.equal((await call('outlets/'+b+'/menu',cb)).status,200);
+ // Table 40 is open seating, 41–60 are AC. Replay must preserve original prices.
+ await db.outlet.update({where:{id:a},data:{name:'Murthal'}});
+ await db.item.update({where:{id:a},data:{category:'Curry',acPaise:3300}});
+ const readRate=async(table:number)=>(await (await call('outlets/'+a+'/menu?tableNo='+table,ca)).json())[0].pricePaise;
+ assert.equal(await readRate(40),2500);
+ assert.equal(await readRate(41),4300);
+ assert.equal(await readRate(60),4300);
+ assert.equal((await call('outlets/'+a+'/menu?tableNo=61',ca)).status,400);
+ const acOrder={...order,tableNo:41,clientId:randomUUID()};
+ const acTicket=await (await call('orders',ca,acOrder)).json();
+ assert.equal(acTicket.totalPaise,8600);
+ await db.item.update({where:{id:a},data:{active:false}});
+ assert.equal((await (await call('orders',ca,acOrder)).json()).id,acTicket.id);
+ assert.equal((await call('orders',ca,{...acOrder,clientId:randomUUID()})).status,404);
+ await assert.rejects(db.item.update({where:{id:a},data:{mrpPaise:2000}}),/Item_rates/);
+ assert.equal((await call('imports/menu',ca,{})).status,403);
+ assert.equal((await call('imports/menu',admin,{})).status,400);
  await call('auth/logout',ca,{});
  assert.equal((await call('orders/'+x.id,ca)).status,401);
 });
