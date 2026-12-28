@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useState,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
 import {io} from 'socket.io-client';
 import './style.css';
@@ -9,7 +9,7 @@ type Item={id:string,name:string,hindi:string,pricePaise:number};
 type Ticket={id:string,createdAt:string,tableNo:number,lines:(Item & {qty:number})[]};
 async function request(path:string,token='',data?:unknown) {
   const r=await fetch('/api/v1/'+path,{
-    method:data?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+    signal:AbortSignal.timeout(15000),method:data?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
     body:JSON.stringify(data)
   });
   if(!r.ok)throw Error(String(r.status));
@@ -39,36 +39,97 @@ function Captain({user,token}:Login){
  const [qty,setQty]=useState<Record<string,number>>({});
  const [table,setTable]=useState(1);
  const [note,setNote]=useState('');
+ type Order={clientId:string,tableNo:number,lines:{itemId:string,qty:number}[]};
+ const legacy='tt:pending:'+user.id;
+ const prefix='tt:v2:'+JSON.stringify([user.outletId,user.id])+':';
+ const [pending,setPending]=useState<Order[]>([]);
  const [busy,setBusy]=useState(false);
- const key='tt:pending:'+user.id;
- const [pending,setPending]=useState(()=>localStorage.getItem(key));
- useEffect(()=>{request('outlets/'+user.outletId+'/menu',token).then(setMenu).catch(()=>setNote('Menu unavailable. Sign in again.'))},[]);
+ const syncing=useRef(false);
+ const active=useRef(false);
  const total=menu.reduce((s,i)=>s+(qty[i.id]||0)*i.pricePaise,0);
- async function send(){
-   setBusy(true);
+
+ // Separate keys avoid replacing orders written by another tab.
+ function readQueue(){
+   const keys=Object.keys(localStorage).filter(k=>k.startsWith(prefix)).sort();
+   if(localStorage.getItem(legacy))keys.unshift(legacy);
+   const rows=keys.map(key=>({key,body:JSON.parse(localStorage.getItem(key)!) as Order}));
+   if(rows.some(({body})=>!body?.clientId||!Array.isArray(body.lines)))throw Error('Invalid queue');
+   setPending(rows.map(row=>row.body));
+   return rows;
+ }
+ async function sync(){
+   if(syncing.current||!active.current)return;
+   syncing.current=true;
    try{
-     const body=pending||JSON.stringify({clientId:crypto.randomUUID(),tableNo:table,
-       lines:menu.filter(i=>qty[i.id]).map(i=>({itemId:i.id,qty:qty[i.id]}))});
-     localStorage.setItem(key,body);
-     setPending(body);
-     const saved=await request('orders',token,JSON.parse(body));
-     localStorage.removeItem(key);setPending(null);setQty({});
-     setNote('Table '+saved.tableNo+' · Sent to Tandoor · ₹'+saved.totalPaise/100);
-   }catch{setNote('Check connection or sign in again. Retry the same order.')}
-   finally{setBusy(false)}
+     while(active.current){
+       const [first]=readQueue();
+       if(!first||!navigator.onLine)break;
+       setBusy(true);
+       const {key,body}=first;
+       const saved=await request('orders',token,body);
+       if(!saved?.id||saved.clientId!==body.clientId||saved.outletId!==user.outletId)
+         throw Error('Missing confirmation');
+       if(key!==legacy||JSON.parse(localStorage.getItem(key)||'null')?.clientId===body.clientId)
+         localStorage.removeItem(key);
+       if(active.current)setNote('Table '+saved.tableNo+' · Sent to kitchen · ₹'+saved.totalPaise/100);
+     }
+   }catch(error){
+     if(active.current)setNote(String(error).includes('401')?'Sign in again to send waiting orders.':
+       'Could not confirm the oldest order. Check connection and retry. If it persists, contact the manager.');
+   }finally{
+     syncing.current=false;
+     if(active.current)setBusy(false);
+   }
+ }
+ useEffect(()=>{
+   active.current=true;
+   request('outlets/'+encodeURIComponent(user.outletId)+'/menu',token).then(setMenu)
+     .catch(()=>setNote('Menu unavailable. Sign in again.'));
+   const retry=()=>void sync();
+   retry();
+   window.addEventListener('online',retry);
+   window.addEventListener('storage',retry);
+   const timer=setInterval(retry,15000);
+   return ()=>{
+     active.current=false;
+     clearInterval(timer);
+     window.removeEventListener('online',retry);
+     window.removeEventListener('storage',retry);
+   };
+ },[token,prefix]);
+ function send(){
+   try{
+     const body={clientId:crypto.randomUUID(),tableNo:table,
+       lines:menu.filter(i=>qty[i.id]).map(i=>({itemId:i.id,qty:qty[i.id]}))};
+     const keys=readQueue();
+     const last=keys.at(-1)?.key;
+     const previous=last?.startsWith(prefix)?Number(last.slice(prefix.length).split(':')[0]):0;
+     const stamp=String(Math.max(Date.now(),previous+1)).padStart(16,'0');
+     localStorage.setItem(prefix+stamp+':'+body.clientId,JSON.stringify(body));
+     setPending([...keys.map(row=>row.body),body]);
+     setQty({});
+     setNote('');
+     void sync();
+   }catch{setNote('Order not saved. Check device storage before trying again.')}
  }
  return <><h1>ऑर्डर लें · Take order</h1>
- {pending&&<p className="warn">1 Waiting – not sent · Table {JSON.parse(pending).tableNo}</p>}
+ {pending.length>0&&<div aria-live="polite">
+   <strong>प्रतीक्षा में · Waiting ({pending.length})</strong>
+   {pending.map(order=><p className="warn" key={order.clientId}>
+     Waiting – not sent · Table {order.tableNo} · {order.lines.reduce((sum,l)=>sum+l.qty,0)} items
+   </p>)}
+   <button disabled={busy} onClick={()=>void sync()}>फिर भेजें · Retry</button>
+ </div>}
  <p role="status">{note}</p>
- <fieldset disabled={busy||!!pending}><label>टेबल · Table<select value={table} onChange={e=>setTable(+e.target.value)}>
+ <fieldset><label>टेबल · Table<select value={table} onChange={e=>setTable(+e.target.value)}>
  {Array.from({length:30},(_,i)=><option key={i}>{i+1}</option>)}</select></label>
  {menu.map(i=>{const n=qty[i.id]||0;
  const change=(delta:number)=>{setQty({...qty,[i.id]:n+delta});setNote('')};
  return <article key={i.id}><div><b>{i.hindi}</b><small>{i.name} · ₹{i.pricePaise/100}</small></div>
  <button aria-label={'Remove '+i.name} disabled={!n} onClick={()=>change(-1)}>−</button>{n}
  <button aria-label={'Add '+i.name} disabled={n>=99} onClick={()=>change(1)}>+</button></article>})}</fieldset>
- <button className="send" disabled={busy||(!total&&!pending)} onClick={send}>
- {pending?'फिर भेजें · Retry pending order':'रसोई में भेजें · Send to kitchen  ₹'+total/100}</button></>
+ <button className="send" disabled={!total} onClick={send}>
+ रसोई में भेजें · Send to kitchen ₹{total/100}</button></>
 }
 function Kitchen({user,token}:Login){
  const [tickets,setTickets]=useState<Ticket[]>([]);
