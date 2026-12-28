@@ -37,6 +37,10 @@ model Station {
 enum Role {
   CAPTAIN
   KITCHEN
+  ADMIN
+  SHIFT_MANAGER
+  CASHIER
+  VIEWER
 }
 
 model Staff {
@@ -46,6 +50,7 @@ model Staff {
   role      Role
   stationId String?
   station   Station?  @relation(fields: [stationId, outletId], references: [id, outletId])
+  active    Boolean   @default(true)
   pinHash   String
   sessions  Session[]
   orders    Ticket[]
