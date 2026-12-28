@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {io} from 'socket.io-client';
 import './style.css';
 
-type User={id:string,role:'CAPTAIN'|'KITCHEN',outletId:string,outlet:{name:string},stationId:string};
+type User={id:string,role:'CAPTAIN'|'KITCHEN'|'ADMIN'|'CASHIER'|'SHIFT_MANAGER'|'VIEWER',outletId:string,outlet:{name:string},stationId:string};
 type Login={token:string,user:User};
 type Item={id:string,name:string,hindi:string,pricePaise:number};
 type Ticket={id:string,createdAt:string,tableNo:number,lines:(Item & {qty:number})[]};
@@ -32,7 +32,29 @@ function App(){
  <button>Sign in · प्रवेश करें</button><p role="alert">{error}</p></form></main>;
  return <main><header><strong>TableTurn</strong><span>{login.user.outlet.name}</span>
  <button onClick={()=>{void request('auth/logout',login.token,{}).catch(()=>{});setLogin(null)}}>Sign out</button></header>
- {login.user.role==='CAPTAIN'?<Captain {...login}/>:<Kitchen {...login}/>}</main>
+ {login.user.role==='CAPTAIN'?<Captain {...login}/>:
+ login.user.role==='KITCHEN'?<Kitchen {...login}/>:
+ login.user.role==='ADMIN'?<StaffPanel {...login}/>:<p>Signed in · {login.user.role.replace('_',' ')} · Workspace coming soon</p>}</main>
+}
+function StaffPanel({token,user}:Login){
+ type Member=Pick<User,'role'|'id'|'stationId'>&{active:boolean};
+ const [staff,setStaff]=useState<Member[]>([]);
+ const [notice,setNotice]=useState('');
+ useEffect(()=>{
+   request('staff',token).then(setStaff).catch(()=>setNotice('Could not load staff. Sign in again.'));
+ },[token]);
+ async function disable(id:string){
+   if(!confirm('Disable '+id+' at '+user.outlet.name+' and end all their sessions?'))return;
+   try{
+     await request('staff/'+encodeURIComponent(id)+'/disable',token,{});
+     setStaff(list=>list.map(s=>s.id===id?{...s,active:false}:s));
+     setNotice(id+' disabled');
+   }catch{setNotice('Unable to confirm the change. Sign in again to check.')}
+ }
+ return <><h1>Staff access</h1><p role="status">{notice}</p>
+ {staff.map(s=><article key={s.id}><div><b>{s.id}</b><small>{s.role.replace('_',' ')} {s.stationId}</small></div>
+ {!s.active?'Disabled':s.id===user.id?'You':<button onClick={()=>void disable(s.id)}>Disable</button>}
+ </article>)}</>;
 }
 function Captain({user,token}:Login){
  const [menu,setMenu]=useState<Item[]>([]);
@@ -128,7 +150,7 @@ function Captain({user,token}:Login){
  return <article key={i.id}><div><b>{i.hindi}</b><small>{i.name} · ₹{i.pricePaise/100}</small></div>
  <button aria-label={'Remove '+i.name} disabled={!n} onClick={()=>change(-1)}>−</button>{n}
  <button aria-label={'Add '+i.name} disabled={n>=99} onClick={()=>change(1)}>+</button></article>})}</fieldset>
- <button className="send" disabled={!total} onClick={send}>
+ <button className="send" disabled={!menu.some(item=>qty[item.id]>0)} onClick={send}>
  रसोई में भेजें · Send to kitchen ₹{total/100}</button></>
 }
 function Kitchen({user,token}:Login){
