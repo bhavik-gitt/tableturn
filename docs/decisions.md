@@ -2,7 +2,7 @@
 
 **Project:** TableTurn Phase 1 – Ordering and Kitchen Core  
 **Team:** Team 8 – Web Development  
-**Last Updated:** 27 December 2026
+**Last Updated:** 29 December 2026
 
 ## Purpose
 
@@ -109,7 +109,7 @@ The design document was revised following client feedback.
 | Approval method | Written confirmation through the client workspace |
 | Design status | Approved |
 | Pending decision references | 06–12 |
-| Development beyond first slice | Awaiting separate written approval |
+| Development beyond first slice | Approved separately on 28 December 2026 for the scope below |
 
 The client approved the revised Phase 1 design, including
 offline order persistence, duplicate prevention, visible
@@ -139,8 +139,7 @@ ticket to the kitchen station.
 
 **Target date:** 22 December 2026
 
-Development beyond the first slice requires separate
-written approval from the client.
+The original first-slice restriction was lifted for the scope approved on 28 December.
 
 ---
 
@@ -217,7 +216,15 @@ Live kitchen displays and order updates remain in scope.
 Written client approval received on 21 December 2026.
 
 Keep approval evidence in the restricted project Documents folder.
-CR-01 changes the January release scope. The separate approval requirement for work beyond the first slice still applies.
+CR-01 changes the January release scope. Work beyond the first slice required separate approval.
+
+## 2026-12-28 · Written approval to proceed beyond the first slice
+
+After reviewing the decision log, the client gave written approval for ordering, menu management, kitchen screens, stock controls and CR-01 under the five terms above.
+
+R26 remains fully deferred. Staff must enter every pre-booking by hand. Notify the client before any proposed change to either condition. Automatic WhatsApp integration remains out of scope.
+
+This approval covers development. Acceptance testing and release sign-off remain separate.
 
 Pending business assumptions 06–12 remain unchanged.
 
