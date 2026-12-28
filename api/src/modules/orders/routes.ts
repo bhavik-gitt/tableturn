@@ -7,10 +7,12 @@ const input=z.object({
   lines:z.array(z.object({itemId:z.string().max(80),qty:z.number().int().min(1).max(99)})).min(1).max(50)
 });
 api.get('/outlets/:id/menu',async(req,res)=>{
+  if(!['ADMIN','CASHIER','CAPTAIN','SHIFT_MANAGER'].includes(res.locals.user.role))return res.sendStatus(403);
   if(req.params.id!==res.locals.user.outletId)return res.sendStatus(404);
   res.json(await db.item.findMany({where:{station:{outletId:req.params.id}},orderBy:{pricePaise:'asc'}}));
 });
 api.get('/orders/:id',async(req,res)=>{
+  if(!['CAPTAIN','CASHIER','SHIFT_MANAGER','ADMIN'].includes(res.locals.user.role))return res.sendStatus(403);
   const order=await db.ticket.findFirst({where:{id:req.params.id,outletId:res.locals.user.outletId}});
   if(!order)return res.sendStatus(404);
   res.json({...order,status:'SENT'});
