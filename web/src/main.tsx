@@ -17,6 +17,29 @@ async function request(path:string,token='',data?:unknown) {
   return r.status===204?null:r.json();
 }
 
+function SoldOut({user,token}:Login){
+ const [list,setList]=useState<Item[]>([]);
+ const [stale,setStale]=useState(false);
+ useEffect(()=>{
+   let active=true;
+   let timer:number;
+   async function check(){
+     try{
+       const rows=await request('outlets/'+encodeURIComponent(user.outletId)+'/sold-out',token);
+       if(active){setList(rows);setStale(false)}
+     }catch{if(active)setStale(true)}
+     if(active)timer=window.setTimeout(check,1800);
+   }
+   void check();
+   return ()=>{active=false;window.clearTimeout(timer)};
+ },[user.outletId,token]);
+ if(!list.length&&!stale)return null;
+ return <aside aria-live="polite" className="warn">
+ {stale&&<p>Stock updates pending</p>}
+ {!!list.length&&<><b>खत्म · Sold out</b>
+ {list.map(i=><div key={i.id}>{i.hindi} · {i.name} {i.portion==='Regular'?'':i.portion}</div>)}</>}
+ </aside>
+}
 function App(){
  const [login,setLogin]=useState<Login|null>(null);
  const [error,setError]=useState('');
@@ -37,6 +60,7 @@ function App(){
  <button>Sign in · प्रवेश करें</button><p role="alert">{error}</p></form></main>;
  return <main><header><strong>TableTurn</strong><span>{login.user.outlet.name}</span>
  <button onClick={()=>{if(login.user.role==='GUEST')location.hash='';else void request('auth/logout',login.token,{}).catch(()=>{});setLogin(null)}}>Sign out</button></header>
+ {login.user.role!=='VIEWER'&&<SoldOut {...login}/>}
  {['ADMIN','SHIFT_MANAGER'].includes(login.user.role)&&<OutletControls {...login}/>}
  {['CAPTAIN','CASHIER','GUEST','SHIFT_MANAGER'].includes(login.user.role)?<Captain {...login}/>:
  login.user.role==='KITCHEN'?<Kitchen {...login}/>:
