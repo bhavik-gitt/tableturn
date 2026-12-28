@@ -121,6 +121,12 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
  assert.equal((await call('orders',qr,mixed())).status,201);
  assert.equal((await db.item.findUniqueOrThrow({where:{id:target}})).sold,1);
  assert.equal((await call(stockUrl+target,manager,{...stock,soldOut:true})).status,204);
+ const board='outlets/'+a+'/sold-out';
+ for(const actor of [cashier,ca,manager,qr,cook]){
+   const sold=await (await call(board,actor)).json();
+   assert.deepEqual(sold.map((x:any)=>x.id),[target]);
+ }
+ assert.equal((await call(board,cb)).status,404);
  for(const auth of [ca,qr,manager,cashier])assert.equal((await call('orders',auth,mixed())).status,409);
  assert.equal((await call('staff/'+a+'k/disable',admin,{})).status,204);
  assert.equal((await call(query,ka)).status,401);
