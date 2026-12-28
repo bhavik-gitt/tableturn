@@ -31,6 +31,9 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
    await db.staff.createMany({data:[{id,outletId:id,role:'CAPTAIN',pinHash},{id:id+'k',outletId:id,role:'KITCHEN',stationId:id,pinHash}]});
  }
  const [a,b]=ids;
+ await db.staff.createMany({data:(['ADMIN','CASHIER','SHIFT_MANAGER','VIEWER'] as const).map(role=>({
+   id:a+role,outletId:a,role,pinHash
+ }))});
  const call=(path:string,token='',body?:unknown)=>fetch(root+path,{method:body?'POST':'GET',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body)});
  const login=async(id:string)=>(await (await call('auth/login','',{id,pin:'0345'})).json()).token;
  const ca=await login(a),cb=await login(b),ka=await login(a+'k'),kb=await login(b+'k');
@@ -52,6 +55,26 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
  assert.equal((await call(query,ca)).status,403);
  assert.equal((await call(query,kb)).status,404);
  assert.equal((await (await call(query,ka)).json()).length,1);
+ const admin=await login(a+'ADMIN');
+ const viewer=await login(a+'VIEWER');
+ const cashier=await login(a+'CASHIER');
+ const manager=await login(a+'SHIFT_MANAGER');
+ const roster=await (await call('staff',admin)).json();
+ assert.equal(roster.length,6);
+ assert.ok(roster.every((s:any)=>s.id.startsWith(a)&&!('pinHash' in s)));
+ for(const token of [viewer,cashier,manager,ka,ca]){
+   assert.equal((await call('staff',token)).status,403);
+   assert.equal((await call('staff/'+a+'/disable',token,{})).status,403);
+ }
+ assert.equal((await call('staff/'+b+'/disable',admin,{})).status,404);
+ assert.equal((await call('staff/'+a+'ADMIN/disable',admin,{})).status,409);
+ assert.equal((await call('outlets/'+a+'/menu',cashier)).status,200);
+ assert.equal((await call('outlets/'+b+'/menu',cashier)).status,404);
+ assert.equal((await call('orders/'+x.id,viewer)).status,403);
+ assert.equal((await call('staff/'+a+'k/disable',admin,{})).status,204);
+ assert.equal((await call(query,ka)).status,401);
+ assert.equal((await call('auth/login','',{id:a+'k',pin:'0345'})).status,401);
+ assert.equal((await call('outlets/'+b+'/menu',cb)).status,200);
  await call('auth/logout',ca,{});
  assert.equal((await call('orders/'+x.id,ca)).status,401);
 });
