@@ -20,6 +20,8 @@ model Outlet {
   company   Company   @relation(fields: [companyId], references: [id])
   stations  Station[]
   staff     Staff[]
+  operators Operator[]
+  imports   MenuImport[]
 }
 
 model Station {
@@ -70,6 +72,12 @@ model Item {
   name       String
   hindi      String
   pricePaise Int
+  acPaise    Int?
+  mrpPaise   Int?
+  category   String @default("Other")
+  portion    String @default("Regular")
+  active     Boolean @default(true)
+  sourceCode String?
   stationId  String
   station    Station @relation(fields: [stationId], references: [id])
 }
@@ -89,4 +97,28 @@ model Ticket {
 
   @@unique([outletId, clientId])
   @@index([stationId, createdAt])
+}
+
+model Operator {
+  outletId String
+  outlet Outlet @relation(fields:[outletId], references:[id])
+  key String
+  name String
+  route String
+  deal String
+  payment String
+  @@id([outletId,key])
+}
+
+model MenuImport {
+  id String @id @default(uuid())
+  outletId String
+  outlet Outlet @relation(fields:[outletId], references:[id])
+  staffId String
+  apply Boolean
+  workbook Bytes?
+  report Json?
+  state String @default("queued")
+  createdAt DateTime @default(now())
+  @@index([outletId,createdAt])
 }
