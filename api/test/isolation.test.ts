@@ -71,6 +71,57 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
  assert.equal((await call('outlets/'+a+'/menu',cashier)).status,200);
  assert.equal((await call('outlets/'+b+'/menu',cashier)).status,404);
  assert.equal((await call('orders/'+x.id,viewer)).status,403);
+ const stockUrl='outlets/'+a+'/stock/';
+ const target=a+'-limit',otherStation=a+'-oven';
+ await db.station.create({data:{id:otherStation,outletId:a,name:'Tandoor',menu:{create:{
+   id:target,name:'Naan',hindi:'नान',pricePaise:1000,category:'Tandoor'
+ }}}});
+ await db.staff.create({data:{id:a+'cook',outletId:a,role:'KITCHEN',stationId:otherStation,pinHash}});
+ const cook=await login(a+'cook');
+ const table=await call('outlets/'+a+'/table-links',manager,{tableNo:3});
+ const qr=(await table.json()).token;
+ assert.equal((await call('table',qr)).status,200);
+ assert.equal((await call('orders',qr,{...order,tableNo:4})).status,403);
+ assert.equal((await call('orders',ca,{...order,source:'COUNTER'})).status,403);
+ assert.equal((await call('orders/'+x.id,qr)).status,403);
+ assert.equal((await call('outlets/'+b+'/menu',qr)).status,404);
+ const mixed=()=>({...order,clientId:randomUUID(),lines:[{itemId:a,qty:2,pricePaise:1},{itemId:target,qty:1,pricePaise:1}]});
+ for(const [token,source] of [[ca,'CAPTAIN'],[cashier,'COUNTER'],[manager,'ORDER_DESK'],[qr,'TABLE_QR']]){
+   const r=await call('orders',token,mixed());
+   assert.equal(r.status,201);
+   const data=await r.json();
+   assert.equal(data.totalPaise,6000);
+   assert.equal(data.source,source);
+   const saved=await (await call('orders/'+data.id,ca)).json();
+   assert.equal(saved.source,source);
+   const status='orders/'+data.id+'/status';
+   assert.equal((await call(status,manager,{status:'SERVED'})).status,409);
+   assert.equal((await (await call('orders/'+data.id,ca)).json()).status,'SENT');
+   const slip=async(station:string,auth:string)=>(await (await call('kitchen/tickets?station='+station,auth)).json()).find((s:any)=>s.ticketId===data.id);
+   const main=await slip(a,ka),oven=await slip(otherStation,cook);
+   assert.deepEqual(main.lines.map((i:any)=>i.id),[a]);
+   assert.deepEqual(oven.lines.map((i:any)=>i.id),[target]);
+   const ready=(id:string,auth:string)=>call('kitchen/tickets/'+id+'/ready',auth,{});
+   assert.equal((await ready(main.id,cook)).status,404);
+   assert.equal((await ready(main.id,ka)).status,204);
+   assert.equal((await (await call('orders/'+data.id,ca)).json()).status,'PREPARING');
+   assert.equal((await ready(oven.id,cook)).status,204);
+   assert.equal(await slip(otherStation,cook),undefined);
+   assert.equal((await (await call('orders/'+data.id,ca)).json()).status,'READY');
+   assert.equal((await call(status,manager,{status:'SERVED'})).status,200);
+ }
+ const stock={soldOut:false,dailyLimit:5};
+ assert.equal((await call(stockUrl+target,qr,stock)).status,403);
+ assert.equal((await call(stockUrl+target,admin,stock)).status,204);
+ const race=await Promise.all([call('orders',ca,mixed()),call('orders',cashier,mixed())]);
+ assert.deepEqual(race.map(r=>r.status).sort(),[201,409]);
+ assert.equal((await db.item.findUniqueOrThrow({where:{id:target}})).sold,5);
+ assert.equal((await db.item.findUniqueOrThrow({where:{id:a}})).sold,12);
+ await db.item.update({where:{id:target},data:{businessDate:'2020-01-01'}});
+ assert.equal((await call('orders',qr,mixed())).status,201);
+ assert.equal((await db.item.findUniqueOrThrow({where:{id:target}})).sold,1);
+ assert.equal((await call(stockUrl+target,manager,{...stock,soldOut:true})).status,204);
+ for(const auth of [ca,qr,manager,cashier])assert.equal((await call('orders',auth,mixed())).status,409);
  assert.equal((await call('staff/'+a+'k/disable',admin,{})).status,204);
  assert.equal((await call(query,ka)).status,401);
  assert.equal((await call('auth/login','',{id:a+'k',pin:'0345'})).status,401);
