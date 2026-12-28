@@ -1,11 +1,12 @@
+import {QRCodeSVG} from 'qrcode.react';
 import {useEffect,useState,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
 import {io} from 'socket.io-client';
 import './style.css';
 
-type User={id:string,role:'CAPTAIN'|'KITCHEN'|'ADMIN'|'CASHIER'|'SHIFT_MANAGER'|'VIEWER',outletId:string,outlet:{name:string},stationId:string};
+type User={tableNo?:number,station?:{name:string},id:string,role:'CAPTAIN'|'KITCHEN'|'ADMIN'|'CASHIER'|'SHIFT_MANAGER'|'VIEWER'|'GUEST',outletId:string,outlet:{name:string},stationId:string};
 type Login={token:string,user:User};
-type Item={acPaise?:number,portion?:string,category?:string,id:string,name:string,hindi:string,pricePaise:number};
+type Item={soldOut?:boolean,dailyLimit?:number|null,sold?:number,startMinute?:number,endMinute?:number,acPaise?:number,portion?:string,category?:string,id:string,name:string,hindi:string,pricePaise:number};
 type Ticket={id:string,createdAt:string,tableNo:number,lines:(Item & {qty:number})[]};
 async function request(path:string,token='',data?:unknown) {
   const r=await fetch('/api/v1/'+path,{
@@ -16,9 +17,36 @@ async function request(path:string,token='',data?:unknown) {
   return r.status===204?null:r.json();
 }
 
+function SoldOut({user,token}:Login){
+ const [list,setList]=useState<Item[]>([]);
+ const [stale,setStale]=useState(false);
+ useEffect(()=>{
+   let active=true;
+   let timer:number;
+   async function check(){
+     try{
+       const rows=await request('outlets/'+encodeURIComponent(user.outletId)+'/sold-out',token);
+       if(active){setList(rows);setStale(false)}
+     }catch{if(active)setStale(true)}
+     if(active)timer=window.setTimeout(check,1800);
+   }
+   void check();
+   return ()=>{active=false;window.clearTimeout(timer)};
+ },[user.outletId,token]);
+ if(!list.length&&!stale)return null;
+ return <aside aria-live="polite" className="warn">
+ {stale&&<p>Stock updates pending</p>}
+ {!!list.length&&<><b>खत्म · Sold out</b>
+ {list.map(i=><div key={i.id}>{i.hindi} · {i.name} {i.portion==='Regular'?'':i.portion}</div>)}</>}
+ </aside>
+}
 function App(){
  const [login,setLogin]=useState<Login|null>(null);
  const [error,setError]=useState('');
+ useEffect(()=>{
+   const token=new URLSearchParams(location.hash.slice(1)).get('table');
+   if(token)request('table',token).then(user=>setLogin({user,token})).catch(()=>setError('This table QR has expired. Ask staff for a new one.'));
+ },[]);
  if(!login)return <main className="signin"><form onSubmit={async e=>{
    e.preventDefault();
    const data=Object.fromEntries(new FormData(e.currentTarget));
@@ -31,8 +59,10 @@ function App(){
  <label>PIN<input name="pin" type="password" inputMode="numeric" pattern="[0-9]{4}" required autoComplete="current-password"/></label>
  <button>Sign in · प्रवेश करें</button><p role="alert">{error}</p></form></main>;
  return <main><header><strong>TableTurn</strong><span>{login.user.outlet.name}</span>
- <button onClick={()=>{void request('auth/logout',login.token,{}).catch(()=>{});setLogin(null)}}>Sign out</button></header>
- {login.user.role==='CAPTAIN'?<Captain {...login}/>:
+ <button onClick={()=>{if(login.user.role==='GUEST')location.hash='';else void request('auth/logout',login.token,{}).catch(()=>{});setLogin(null)}}>Sign out</button></header>
+ {login.user.role!=='VIEWER'&&<SoldOut {...login}/>}
+ {['ADMIN','SHIFT_MANAGER'].includes(login.user.role)&&<OutletControls {...login}/>}
+ {['CAPTAIN','CASHIER','GUEST','SHIFT_MANAGER'].includes(login.user.role)?<Captain {...login}/>:
  login.user.role==='KITCHEN'?<Kitchen {...login}/>:
  login.user.role==='ADMIN'?<StaffPanel {...login}/>:<p>Signed in · {login.user.role.replace('_',' ')} · Workspace coming soon</p>}</main>
 }
@@ -103,15 +133,62 @@ function StaffPanel({token,user}:Login){
  {!s.active?'Disabled':s.id===user.id?'You':<button onClick={()=>void disable(s.id)}>Disable</button>}
  </article>)}</>;
 }
+function OutletControls({user,token}:Login){
+ const [items,setItems]=useState<Item[]>([]);
+ const [table,setTable]=useState(1);
+ const [qr,setQr]=useState('');
+ const [message,setMessage]=useState('');
+ const path='outlets/'+encodeURIComponent(user.outletId);
+ async function refresh(){
+   try{setItems(await request(path+'/menu?manage=true',token))}
+   catch{setMessage('Cannot load outlet stock.')}
+ }
+ useEffect(()=>{void refresh()},[token]);
+ const time=(n:number)=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+ const minute=(value:string)=>{const [h,m]=value.split(':').map(Number);return h*60+m};
+ return <details><summary>Stock, serving hours and table QR</summary>
+ <section><label>Table number<input type="number" min="1" max="60" value={table} onChange={e=>{setQr('');setTable(+e.target.value)}}/></label>
+ <button onClick={async()=>{
+   try{
+     const link=await request(path+'/table-links',token,{tableNo:table});
+     setQr(location.origin+'/#table='+link.token);
+   }catch{setMessage('Could not create a table link.')}
+ }}>Create QR for table {table}</button>
+ <p>Valid for 8 hours. Creating another QR replaces the previous one for this table.</p>
+ {qr&&<><QRCodeSVG value={qr} size={210} marginSize={4}/><p><a href={qr} target="_blank" rel="noreferrer">Open table menu</a></p></>}</section>
+ <p role="status">{message}</p>
+ <button onClick={()=>void refresh()}>Refresh stock</button>
+ {items.map(item=><form key={item.id} onSubmit={async e=>{
+   e.preventDefault();
+   const form=new FormData(e.currentTarget);
+   const limit=form.get('limit');
+   try{
+     await request(path+'/stock/'+encodeURIComponent(item.id),token,{
+       soldOut:form.has('stop'),dailyLimit:limit===''?null:Number(limit),
+       startMinute:minute(String(form.get('from'))),endMinute:minute(String(form.get('until')))||1440
+     });
+     setMessage('Saved · '+item.name);await refresh();
+   }catch{setMessage('Check limit and time range. Changes could not be confirmed.')}
+ }}>
+ <b>{item.name} · {item.portion} · {item.sold} sold</b>
+ <label><input style={{width:24,minWidth:24,minHeight:24,display:'inline',verticalAlign:'middle'}} type="checkbox" name="stop" defaultChecked={item.soldOut}/> Sold out</label>
+ <label>Daily limit (blank for unlimited)<input name="limit" type="number" min="0" max="100000" defaultValue={item.dailyLimit??''}/></label>
+ <label>Start IST<input type="time" name="from" required defaultValue={time(item.startMinute??0)}/></label>
+ <label>End IST<input type="time" name="until" required defaultValue={time((item.endMinute??1440)%1440)}/></label>
+ <button>Save availability</button></form>)}
+ </details>
+}
 function Captain({user,token}:Login){
  const [menu,setMenu]=useState<Item[]>([]);
  const [qty,setQty]=useState<Record<string,number>>({});
- const [table,setTable]=useState(1);
+ const [table,setTable]=useState(user.tableNo??1);
+ const label=({CAPTAIN:'Captain',CASHIER:'Counter',GUEST:'Table QR',SHIFT_MANAGER:'Order desk'} as Record<string,string>)[user.role];
  const [note,setNote]=useState('');
  type Order={clientId:string,tableNo:number,lines:{itemId:string,qty:number}[]};
- const legacy='tt:pending:'+user.id;
+ const legacy=user.role==='CAPTAIN'?'tt:pending:'+user.id:'tt:no-legacy';
  const prefix='tt:v2:'+JSON.stringify([user.outletId,user.id])+':';
  const [pending,setPending]=useState<Order[]>([]);
+ const [rejected,setRejected]=useState('');
  const [busy,setBusy]=useState(false);
  const syncing=useRef(false);
  const active=useRef(false);
@@ -136,7 +213,10 @@ function Captain({user,token}:Login){
        if(!first||!navigator.onLine)break;
        setBusy(true);
        const {key,body}=first;
-       const saved=await request('orders',token,body);
+       let saved;
+       try{saved=await request('orders',token,body)}
+       catch(e){if(/409|404/.test(String(e)))setRejected(body.clientId);throw e}
+       setRejected('');
        if(!saved?.id||saved.clientId!==body.clientId||saved.outletId!==user.outletId)
          throw Error('Missing confirmation');
        if(key!==legacy||JSON.parse(localStorage.getItem(key)||'null')?.clientId===body.clientId)
@@ -144,6 +224,10 @@ function Captain({user,token}:Login){
        if(active.current)setNote('Table '+saved.tableNo+' · Sent to kitchen · ₹'+saved.totalPaise/100);
      }
    }catch(error){
+     if(active.current&&/409|404/.test(String(error))){
+       setNote('Order not accepted. Check stock or contact staff before removing it.');
+       return;
+     }
      if(active.current)setNote(String(error).includes('401')?'Sign in again to send waiting orders.':
        'Could not confirm the oldest order. Check connection and retry. If it persists, contact the manager.');
    }finally{
@@ -153,15 +237,23 @@ function Captain({user,token}:Login){
  }
  useEffect(()=>{
    active.current=true;
-   request('outlets/'+encodeURIComponent(user.outletId)+'/menu',token).then(setMenu)
-     .catch(()=>setNote('Menu unavailable. Sign in again.'));
+   async function updateMenu(){
+     try{
+       const current:Item[]=await request('outlets/'+encodeURIComponent(user.outletId)+'/menu',token);
+       if(!active.current)return;
+       setMenu(current);
+       setQty(old=>Object.fromEntries(Object.entries(old).filter(([id])=>current.some(i=>i.id===id))));
+     }catch{if(active.current&&!navigator.onLine)setNote('Offline · Orders will wait on this device.')}
+   }
+   void updateMenu();
+   const reload=setInterval(updateMenu,5000);
    const retry=()=>void sync();
    retry();
    window.addEventListener('online',retry);
    window.addEventListener('storage',retry);
    const timer=setInterval(retry,15000);
    return ()=>{
-     active.current=false;
+     clearInterval(reload);active.current=false;
      clearInterval(timer);
      window.removeEventListener('online',retry);
      window.removeEventListener('storage',retry);
@@ -182,16 +274,22 @@ function Captain({user,token}:Login){
      void sync();
    }catch{setNote('Order not saved. Check device storage before trying again.')}
  }
- return <><h1>ऑर्डर लें · Take order</h1>
+ return <><h1>ऑर्डर लें · Take order</h1><small>{label}</small>
  {pending.length>0&&<div aria-live="polite">
    <strong>प्रतीक्षा में · Waiting ({pending.length})</strong>
    {pending.map(order=><p className="warn" key={order.clientId}>
      Waiting – not sent · Table {order.tableNo} · {order.lines.reduce((sum,l)=>sum+l.qty,0)} items
    </p>)}
+   {pending[0].clientId===rejected&&<button disabled={busy} onClick={()=>{
+     const first=readQueue()[0];
+     if(first?.body.clientId===rejected&&confirm('Remove this rejected order from the device?')){
+       localStorage.removeItem(first.key);setRejected('');setNote('');void sync();
+     }
+   }}>Remove rejected order</button>}
    <button disabled={busy} onClick={()=>void sync()}>फिर भेजें · Retry</button>
  </div>}
  <p role="status">{note}</p>
- <fieldset><label>टेबल · Table<select value={table} onChange={e=>setTable(+e.target.value)}>
+ <fieldset><label>टेबल · Table<select disabled={user.role==='GUEST'} value={table} onChange={e=>setTable(+e.target.value)}>
  {Array.from({length:60},(_,i)=><option key={i} value={i+1}>{i+1} · {i<40?'खुला / Open':'एसी / AC'}</option>)}</select></label>
  {menu.map(i=>{const n=qty[i.id]||0;
  const change=(delta:number)=>{setQty({...qty,[i.id]:n+delta});setNote('')};
@@ -202,6 +300,9 @@ function Captain({user,token}:Login){
  रसोई में भेजें · Send to kitchen ₹{total/100}</button></>
 }
 function Kitchen({user,token}:Login){
+ const station=user.station?.name||'Kitchen';
+ const tandoor=station.trim().toLowerCase()==='tandoor';
+ const [problem,setProblem]=useState('');
  const [tickets,setTickets]=useState<Ticket[]>([]);
  const [live,setLive]=useState(false);
  useEffect(()=>{
@@ -219,10 +320,25 @@ function Kitchen({user,token}:Login){
    void refresh();
    return ()=>{active=false;clearInterval(timer);socket.disconnect()}
  },[]);
- return <><h1>तंदूर · Tandoor</h1>
+ const breads=new Map<string,number>();
+ if(tandoor)for(const t of tickets)for(const i of t.lines){
+   if(!['tandoor','paratha','bread'].includes(i.category?.toLowerCase()||'')&&!/naan|roti|kulcha|paratha/i.test(i.name))continue;
+   const key=i.hindi+' · '+i.name;
+   breads.set(key,(breads.get(key)||0)+i.qty);
+ }
+ const hindi:Record<string,string>={tandoor:'तंदूर',main:'मुख्य रसोई',chai:'चाय',halwai:'हलवाई'};
+ return <><h1>{hindi[station.toLowerCase()]||'रसोई'} · {station}</h1>
+ {problem&&<p role="alert">{problem}</p>}
+ {breads.size>0&&<section><strong>कुल · Bread totals</strong>{[...breads].map(([name,count])=><h2 key={name}>{count} × {name}</h2>)}</section>}
  <p className={live?'':'warn'}>{live?'लाइव · Live':'Offline – updates pending'}</p>
  {live&&!tickets.length&&<p>कोई ऑर्डर नहीं · No tickets yet</p>}
  {tickets.map(t=><section key={t.id}><b>टेबल {t.tableNo} · {new Date(t.createdAt).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata'})}</b>
- {t.lines.map(i=><h2 key={i.id}>{i.qty} × {i.hindi} {i.portion==='Half'?'आधा':i.portion==='Full'?'पूरा':''} <small>{i.name}</small></h2>)}</section>)}</>
+ {t.lines.map(i=><h2 key={i.id}>{i.qty} × {i.hindi} {i.portion==='Half'?'आधा':i.portion==='Full'?'पूरा':''} <small>{i.name}</small></h2>)}
+ <button disabled={!live} onClick={async()=>{
+   try{await request('kitchen/tickets/'+encodeURIComponent(t.id)+'/ready',token,{});
+     setTickets(rows=>rows.filter(x=>x.id!==t.id));setProblem('');
+   }catch{setProblem('Could not confirm ready. Check connection.')}
+ }}>तैयार · Ready</button>
+ </section>)}</>
 }
 createRoot(document.getElementById('root')!).render(<App/>);

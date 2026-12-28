@@ -108,7 +108,7 @@ export async function analyse(bytes:Buffer,outletId:string,apply:boolean){
     if(norm(name)==='driver thali')issues.push('Bus deal only');
     const active=norm(flag)==='y';
     const status=issues.length?'review':active?ready:'inactive';
-    report.push({sheet:'MENU',active,row:index+2,reference:code||'',status,reason:issues.join(' · ')});
+    report.push({sheet:'MENU',active,row:index+2,reference:code||'',status,reason:issues.length?'Left out · '+issues.join(' · '):active?'Validated prices, names and station':'Retained as inactive per source flag'});
     if(!apply||issues.length||pricePaise===null||acPaise===null)continue;
     const id='menu-'+createHash('sha256').update(JSON.stringify([outletId,norm(code)])).digest('hex');
     const data={name,hindi,portion,category,sourceCode:code,pricePaise,acPaise,mrpPaise,active,stationId:matches[0].id};
@@ -123,7 +123,7 @@ export async function analyse(bytes:Buffer,outletId:string,apply:boolean){
     const duplicate=first!==undefined&&key==='shiv shakti travels';
     const status=duplicate?'merged':(!key||!route||!deal||first!==undefined)?'review':ready;
     report.push({sheet:'BUS_OPERATORS',row:index+2,reference:name||'',status,
-      reason:duplicate?'Retain first record at row '+first:status==='review'?'Check operator details':'Deal recorded only'});
+      reason:duplicate?'Corrected duplicate · Retain first record at row '+first:status==='review'?'Check operator details':'Deal recorded only'});
     if(status!==ready)continue;
     seen.set(key,index+2);
     const data={name,route,deal,payment:payment||''};

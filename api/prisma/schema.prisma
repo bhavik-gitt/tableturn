@@ -32,6 +32,7 @@ model Station {
   menu     Item[]
   tickets  Ticket[]
   workers  Staff[]
+  slips StationSlip[]
 
   @@unique([id, outletId])
 }
@@ -56,6 +57,7 @@ model Staff {
   pinHash   String
   sessions  Session[]
   orders    Ticket[]
+  links TableLink[]
 
   @@unique([id, outletId])
 }
@@ -78,6 +80,12 @@ model Item {
   portion    String @default("Regular")
   active     Boolean @default(true)
   sourceCode String?
+  soldOut Boolean @default(false)
+  dailyLimit Int?
+  sold Int @default(0)
+  businessDate String?
+  startMinute Int @default(0)
+  endMinute Int @default(1440)
   stationId  String
   station    Station @relation(fields: [stationId], references: [id])
 }
@@ -90,12 +98,16 @@ model Ticket {
   stationId  String
   staff      Staff    @relation(fields: [staffId, outletId], references: [id, outletId])
   station    Station  @relation(fields: [stationId, outletId], references: [id, outletId])
+  slips StationSlip[]
+  source String @default("CAPTAIN")
+  status String @default("SENT")
   tableNo    Int
   lines      Json
   totalPaise Int
   createdAt  DateTime @default(now())
 
   @@unique([outletId, clientId])
+  @@unique([id,outletId])
   @@index([stationId, createdAt])
 }
 
@@ -121,4 +133,28 @@ model MenuImport {
   state String @default("queued")
   createdAt DateTime @default(now())
   @@index([outletId,createdAt])
+}
+
+model StationSlip {
+  id String @id @default(uuid())
+  ticketId String
+  stationId String
+  outletId String
+  ticket Ticket @relation(fields:[ticketId,outletId], references:[id,outletId],onDelete:Cascade)
+  station Station @relation(fields:[stationId,outletId], references:[id,outletId])
+  lines Json
+  ready Boolean @default(false)
+  createdAt DateTime @default(now())
+  @@unique([ticketId,stationId])
+  @@index([stationId,ready,createdAt])
+}
+
+model TableLink {
+  digest String @id
+  outletId String
+  tableNo Int
+  staffId String
+  staff Staff @relation(fields:[staffId,outletId],references:[id,outletId],onDelete:Cascade)
+  expires DateTime
+  @@unique([outletId,tableNo])
 }
