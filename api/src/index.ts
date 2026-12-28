@@ -10,12 +10,13 @@ io.use(async(socket,next)=>{
     const s=await session(String(socket.handshake.auth.token));
     if(!s?.staff.stationId||s.staff.role!=='KITCHEN')return next(Error('Unauthorized'));
     socket.data.station=s.staff.stationId;
+    socket.data.staffId=s.staff.id;
     socket.data.expiry=s.expires.getTime();
     next();
   }catch{next(Error('Unavailable'))}
 });
 io.on('connection',socket=>{
-  socket.join(socket.data.station);
+  socket.join([socket.data.station,'staff:'+socket.data.staffId]);
   const timer=setTimeout(()=>socket.disconnect(true),socket.data.expiry-Date.now());
   socket.on('disconnect',()=>clearTimeout(timer));
 });
