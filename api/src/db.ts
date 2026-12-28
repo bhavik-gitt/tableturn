@@ -13,5 +13,5 @@ export async function valid(pin:string, saved:string) {
 export const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
 export async function session(token:string) {
   return db.session.findFirst({where:{staff:{active:true},digest:digest(token),expires:{gt:new Date()}},
-    include:{staff:{select:{id:true,role:true,outletId:true,stationId:true,outlet:{select:{name:true,companyId:true}}}}}});
+    include:{staff:{select:{id:true,role:true,outletId:true,stationId:true,station:{select:{name:true}},outlet:{select:{name:true,companyId:true}}}}}});
 }
