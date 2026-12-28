@@ -166,3 +166,17 @@ api.post('/kitchen/tickets/:id/ready',async(req,res)=>{
   req.app.get('io')?.to(stationId).emit('ticketsChanged');
   res.sendStatus(204);
 });
+
+// Outlet-wide sold-out board. Keep existing tickets visible during a stock change.
+api.get('/outlets/:id/sold-out',async(req,res)=>{
+  const {role,outletId}=res.locals.user;
+  if(outletId!==req.params.id)return res.sendStatus(404);
+  if(role==='VIEWER')return res.sendStatus(403);
+  const {day}=serviceClock();
+  const items=await db.item.findMany({
+    where:{active:true,station:{outletId},OR:[{soldOut:true},{dailyLimit:{not:null}}]},
+    orderBy:{name:'asc'}
+  });
+  res.json(items.filter(i=>i.soldOut||(i.dailyLimit!==null&&(i.businessDate===day?i.sold:0)>=i.dailyLimit))
+    .map(({id,name,hindi,portion})=>({id,name,hindi,portion})));
+});
