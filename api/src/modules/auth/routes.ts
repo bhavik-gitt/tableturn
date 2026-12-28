@@ -16,12 +16,14 @@ api.post('/auth/login',async(req,res)=>{
     attempts.set(key,n);
   }
   const user=await db.staff.findUnique({where:{id}});
-  if(!user||!await valid(pin,user.pinHash))return res.sendStatus(401);
+  if(!user?.active||!await valid(pin,user.pinHash))return res.sendStatus(401);
   const token=randomBytes(32).toString('hex');
   await db.session.create({data:{digest:digest(token),staffId:id,expires:new Date(Date.now()+8*3600000)}});
-  res.json({token,user:(await session(token))?.staff});
+  const current=await session(token);
+  if(!current)return res.sendStatus(401);
+  res.json({token,user:current.staff});
 });
-api.use(['/auth/logout','/outlets','/orders','/kitchen'],async(req,res,next)=>{
+api.use(['/staff','/auth/logout','/outlets','/orders','/kitchen'],async(req,res,next)=>{
   const current=await session(req.get('authorization')?.match(/^Bearer (.+)$/)?.[1]||'');
   if(!current)return res.sendStatus(401);
   res.locals.user=current.staff;
@@ -30,5 +32,30 @@ api.use(['/auth/logout','/outlets','/orders','/kitchen'],async(req,res,next)=>{
 });
 api.post('/auth/logout',async(_req,res)=>{
   await db.session.deleteMany({where:{digest:res.locals.digest}});
+  res.sendStatus(204);
+});
+
+api.use('/staff',(_req,res,next)=>{
+  if(res.locals.user.role!=='ADMIN')return res.sendStatus(403);
+  next();
+});
+api.get('/staff',async(_req,res)=>{
+  res.json(await db.staff.findMany({
+    where:{outletId:res.locals.user.outletId},
+    select:{id:true,role:true,active:true,stationId:true},
+    orderBy:{id:'asc'}
+  }));
+});
+api.post('/staff/:id/disable',async(req,res)=>{
+  const {id,outletId}=res.locals.user;
+  if(req.params.id===id)return res.sendStatus(409);
+  const disabled=await db.$transaction(async tx=>{
+    const result=await tx.staff.updateMany({where:{id:req.params.id,outletId},data:{active:false}});
+    if(!result.count)return false;
+    await tx.session.deleteMany({where:{staffId:req.params.id}});
+    return true;
+  });
+  if(!disabled)return res.sendStatus(404);
+  req.app.get('io')?.in('staff:'+req.params.id).disconnectSockets(true);
   res.sendStatus(204);
 });
