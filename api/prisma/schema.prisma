@@ -59,6 +59,8 @@ model Staff {
   orders    Ticket[]
   links TableLink[]
   bookings Booking[]
+  bills Bill[]
+  reversals Reversal[]
 
   @@unique([id, outletId])
 }
@@ -92,6 +94,8 @@ model Item {
 }
 
 model Ticket {
+  billId String?
+  bill Bill? @relation(fields:[billId,outletId],references:[id,outletId])
   id         String   @id @default(uuid())
   clientId   String
   staffId    String
@@ -176,4 +180,34 @@ model Booking {
   revision Int @default(0)
   @@id([companyId,clientId])
   @@index([outletId,status,eta])
+}
+
+model Bill {
+  id String @id @default(uuid())
+  outletId String
+  staffId String
+  staff Staff @relation(fields:[staffId,outletId],references:[id,outletId])
+  clientId String
+  tableNo Int
+  payment String
+  totalPaise Int
+  snapshot Json
+  createdAt DateTime @default(now())
+  rounds Ticket[]
+  reversal Reversal?
+  @@unique([id,outletId])
+  @@unique([outletId,clientId])
+  @@index([outletId,createdAt])
+}
+
+model Reversal {
+  billId String @id
+  outletId String
+  bill Bill @relation(fields:[billId,outletId],references:[id,outletId])
+  staffId String
+  staff Staff @relation(fields:[staffId,outletId],references:[id,outletId])
+  reason String
+  createdAt DateTime @default(now())
+  @@unique([billId,outletId])
+  @@index([outletId,createdAt])
 }

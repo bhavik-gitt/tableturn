@@ -61,11 +61,13 @@ function App(){
  return <main><header><strong>TableTurn</strong><span>{login.user.outlet.name}</span>
  <button onClick={()=>{if(login.user.role==='GUEST')location.hash='';else void request('auth/logout',login.token,{}).catch(()=>{});setLogin(null)}}>Sign out</button></header>
  {login.user.role!=='VIEWER'&&<SoldOut {...login}/>}
+ {login.user.role==="CASHIER"&&<Checkout {...login}/>}
+ {["ADMIN","SHIFT_MANAGER","VIEWER"].includes(login.user.role)&&<Reports {...login}/>}
  {["ADMIN","CAPTAIN","SHIFT_MANAGER","KITCHEN"].includes(login.user.role)&&<Bookings {...login}/>}
  {['ADMIN','SHIFT_MANAGER'].includes(login.user.role)&&<OutletControls {...login}/>}
  {['CAPTAIN','CASHIER','GUEST','SHIFT_MANAGER'].includes(login.user.role)?<Captain {...login}/>:
  login.user.role==='KITCHEN'?<Kitchen {...login}/>:
- login.user.role==='ADMIN'?<StaffPanel {...login}/>:<p>Signed in · {login.user.role.replace('_',' ')} · Workspace coming soon</p>}</main>
+ login.user.role==='ADMIN'?<StaffPanel {...login}/>:null}</main>
 }
 type ImportRow={sheet:string,row:number,reference:string,status:string,reason:string};
 function MenuImport({token,user}:Login){
@@ -454,4 +456,103 @@ function Bookings({user,token}:Login){
  <label>Expected arrival IST<input type="datetime-local" name="eta" required/></label>
  <button>Save booking</button></form>
  <p role="status">{notice}</p>{board}</details></>
+}
+
+const money=(paise:number)=>'₹'+(paise/100).toFixed(2);
+const ist=(iso:string)=>new Date(iso).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'});
+type Round={id:string,lines:(Item & {qty:number})[],totalPaise:number,status:string};
+type Receipt={id:string,createdAt:string,payment:string,totalPaise:number,snapshot:Round[],reversal?:{reason:string,createdAt:string}};
+function Lines({round}: {round:Round}){
+ return <>{round.lines.map((line,i)=><p key={i}>{line.qty} × {line.name} {line.portion} · {money(line.pricePaise*line.qty)}</p>)}</>
+}
+function Checkout({user,token}:Login){
+ const [table,setTable]=useState(1);
+ const [data,setData]=useState<{rounds:Round[],history:Receipt[]}>();
+ const [busy,setBusy]=useState(false);
+ const [note,setNote]=useState('');
+ const [mode,setMode]=useState('');
+ const path='outlets/'+encodeURIComponent(user.outletId)+'/bills';
+ const rounds=data?.rounds||[];
+ const total=rounds.reduce((sum,r)=>sum+r.totalPaise,0);
+ async function refresh(action?:()=>Promise<unknown>){
+   setBusy(true);setNote('');
+   try{
+     if(action)await action();
+     setData(await request(path+'?tableNo='+table,token));
+     setMode('');
+     if(action)setNote('Updated. Check the table and bill history below.');
+   }catch{
+     setData(undefined);setNote('Unable to confirm. Reload the table and check bill history before retrying.');
+   }finally{setBusy(false)}
+ }
+ return <details><summary>Table checkout · बिल</summary>
+ <section><label>Billing table<select disabled={busy} value={table} onChange={e=>{
+ setTable(Number(e.target.value));setNote('');setData(undefined);setMode('');
+ }}>{Array.from({length:60},(_,i)=><option key={i} value={i+1}>Table {i+1}</option>)}</select></label>
+ <button disabled={busy} onClick={()=>void refresh()}>Load table</button>
+ <p role="status">{note}</p>
+ {data&&<><h2>Table {table} · {money(total)}</h2>
+ {!rounds.length&&<p>No open orders</p>}
+ {rounds.map(r=><section key={r.id}><b>{r.status}</b><Lines round={r}/>
+ {r.status==='READY'&&<button disabled={busy} onClick={()=>void refresh(()=>request('orders/'+r.id+'/status',token,{status:'SERVED'}))}>Mark served</button>}</section>)}
+ {rounds.length>0&&(rounds.every(r=>r.status==='SERVED')?<><label>Payment already collected by
+ <select disabled={busy} value={mode} onChange={e=>setMode(e.target.value)}>
+ <option value="">Choose payment mode</option><option>CASH</option><option>UPI</option><option>CARD</option></select></label>
+ <small>Records the method only. Prices include GST.</small>
+ <button disabled={busy||!mode} onClick={()=>{
+   if(confirm('Issue table '+table+' bill for '+money(total)+' via '+mode+'?'))void refresh(()=>request(path,token,{
+    tableNo:table,clientId:crypto.randomUUID(),payment:mode,tickets:rounds.map(r=>r.id)
+   }));
+ }}>Issue bill · {money(total)}</button></>:<p className="warn">Wait for all rounds to be served and reload the table.</p>)}
+ <h3>Recent bills · Table {table}</h3>
+ {data.history.map(b=><section key={b.id} style={{overflowWrap:'anywhere'}}>
+ <b>{b.payment} · {money(b.totalPaise)}</b><small>{ist(b.createdAt)} IST · {b.id}</small>
+ {b.snapshot.map(r=><Lines key={r.id} round={r}/>)}
+ {b.reversal?<p className="warn">Reversed · {ist(b.reversal.createdAt)} IST · {b.reversal.reason}</p>:
+ <details><summary>Reverse bill</summary><form onSubmit={e=>{
+   e.preventDefault();const reason=String(new FormData(e.currentTarget).get('reason')).trim();
+   if(reason&&confirm('Record reversal for '+money(b.totalPaise)+'? No refund is processed here.'))
+     void refresh(()=>request(path+'/'+b.id+'/reverse',token,{reason}));
+ }}><label>Reason<input name="reason" required maxLength={300}/></label>
+ <button disabled={busy}>Record reversal</button></form></details>}</section>)}</>}
+ </section></details>
+}
+type Summary={gross:number,reversed:number,net:number,payments:Record<string,number>};
+type Report={date:string,shift:string,totals:Summary,outlets:(Summary & {name:string,id:string})[],
+ entries:{id:string,outletId:string,createdAt:string,tableNo:number,payment:string,kind:string,totalPaise:number,reason?:string}[]};
+function Totals({name,s}:{name:string,s:Summary}){
+ return <section><b>{name} · Net {money(s.net)}</b>
+ <p>Sales {money(s.gross)} · Reversals {money(s.reversed)}</p>
+ <small>{Object.entries(s.payments).map(([k,v])=>k+' '+money(v)).join(' · ')}</small></section>
+}
+function Reports({user,token}:Login){
+ const [report,setReport]=useState<Report>();
+ const [error,setError]=useState('');
+ const [busy,setBusy]=useState(false);
+ return <details open={user.role==='VIEWER'}><summary>Shift and day summaries</summary>
+ <form onSubmit={async e=>{
+  e.preventDefault();const params=new URLSearchParams();
+  new FormData(e.currentTarget).forEach((v,k)=>params.set(k,String(v)));
+  setBusy(true);setError('');setReport(undefined);
+  try{setReport(await request('reports/day?'+params,token))}
+  catch(e){setError(String(e).includes('409')?'Select a completed shift or day.':'Unable to load the summary.')}
+  finally{setBusy(false)}
+ }} onChange={()=>setReport(undefined)}>
+ <fieldset disabled={busy}><label>Business date · IST<input type="date" name="date" required/></label>
+ <label>Period<select name="shift"><option value="day">Full day · 06:00 to next 06:00</option>
+ <option value="06">06:00 – 14:00</option><option value="14">14:00 – 22:00</option>
+ <option value="22">22:00 – next 06:00</option></select></label>
+ <label>Outlet<select name="outletId"><option value={user.outletId}>{user.outlet.name}</option>
+ {user.role!=='SHIFT_MANAGER'&&<option value="all">All outlets</option>}</select></label>
+ <button>Show summary</button></fieldset></form>
+ {error&&<p role="alert">{error}</p>}
+ {report&&<><h2>{report.date} · {report.shift==='day'?'Full day':report.shift+':00 shift'} IST</h2>
+ {report.outlets.length>1&&<Totals name="Group" s={report.totals}/>}
+ {report.outlets.map(o=><Totals name={o.name} s={o} key={o.id}/>)}
+ <h3>Bill entries · {report.entries.length}</h3>
+ {report.entries.map(e=><section style={{overflowWrap:'anywhere'}} key={e.id+e.kind}>
+ <b>{e.kind} · {money(e.totalPaise)} · {e.payment}</b>
+ <p>{report.outlets.find(o=>o.id===e.outletId)?.name} · Table {e.tableNo}</p>
+ <small>{ist(e.createdAt)} IST · {e.id}</small>{e.reason&&<p>{e.reason}</p>}</section>)}</>}
+ </details>
 }

@@ -1,3 +1,4 @@
+import {lockTable} from "../billing.js";
 import {randomBytes} from 'node:crypto';
 import {digest} from '../../db.js';
 import '../menu.js';
@@ -91,6 +92,7 @@ api.post('/orders',async(req,res)=>{
   if(new Set(ids).size!==ids.length)return res.sendStatus(400);
   try{
     const result=await db.$transaction(async tx=>{
+      await lockTable(tx,outletId,tableNo);
       // Serialize retries of the same order before locking items in stable order.
       await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${outletId}),hashtext(${clientId}))`;
       const old=await tx.ticket.findUnique({where:{outletId_clientId:{outletId,clientId}}});

@@ -38,7 +38,7 @@ api.get('/table',(_req,res)=>{
   if(!user)return res.sendStatus(401);
   res.json({...user,id:'table-'+user.tableNo});
 });
-api.use(['/staff','/auth/logout','/outlets','/orders','/kitchen'],async(req,res,next)=>{
+api.use(['/reports','/staff','/auth/logout','/outlets','/orders','/kitchen'],async(req,res,next)=>{
   if(res.locals.user?.role==='GUEST')return next();
   const current=await session(req.get('authorization')?.match(/^Bearer (.+)$/)?.[1]||'');
   if(!current)return res.sendStatus(401);
