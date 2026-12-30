@@ -17,12 +17,14 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
    const outletId={in:ids};
    await db.booking.deleteMany({where:{outletId}});
    await db.ticket.deleteMany({where:{outletId}});
+   await db.reversal.deleteMany({where:{outletId}});
+   await db.bill.deleteMany({where:{outletId}});
    await db.session.deleteMany({where:{staff:{outletId}}});
    await db.staff.deleteMany({where:{outletId}});
    await db.item.deleteMany({where:{station:{outletId}}});
    await db.station.deleteMany({where:{outletId}});
    await db.outlet.deleteMany({where:{id:outletId}});
-   await db.company.deleteMany({where:{id:outletId}});
+   await db.company.deleteMany({where:{id:{in:ids.slice(0,2)}}});
    await db.$disconnect();
  });
  const pinHash=await hashPin('0345');
@@ -104,6 +106,67 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
  const cook=await login(a+'cook');
  const table=await call('outlets/'+a+'/table-links',manager,{tableNo:3});
  const qr=(await table.json()).token;
+ const bills='outlets/'+a+'/bills';
+ const round=async(status:string,price:number)=>(await db.ticket.create({data:{
+   clientId:randomUUID(),outletId:a,stationId:a,staffId:a,tableNo:55,
+   lines:[{name:'Test',pricePaise:price,qty:1}],totalPaise:price,status
+ }})).id;
+ const one=await round('SERVED',2500);
+ const sale={tableNo:55,clientId:randomUUID(),payment:'UPI',tickets:[one]};
+ const two=await round('PREPARING',0);
+ assert.equal((await call(bills,ca,sale)).status,403);
+ assert.equal((await call(bills,qr,sale)).status,403);
+ assert.equal((await call('outlets/'+b+'/bills',cashier,sale)).status,404);
+ assert.equal((await call(bills,cashier,{...sale,totalPaise:1})).status,400);
+ assert.equal((await call(bills,cashier,{...sale,tickets:[one,two]})).status,409);
+ await db.ticket.update({where:{id:two},data:{status:'SERVED'}});
+ assert.equal((await call(bills,cashier,sale)).status,409);
+ sale.tickets.push(two);
+ const both=await Promise.all([sale,{...sale,clientId:randomUUID()}].map(async data=>({data,r:await call(bills,cashier,data)})));
+ assert.deepEqual(both.map(x=>x.r.status).sort(),[201,409]);
+ const win=both.find(x=>x.r.status===201)!;
+ const receipt=await win.r.json();
+ const retry=await call(bills,cashier,win.data);
+ assert.equal(retry.status,200);
+ assert.equal((await retry.json()).id,receipt.id);
+ const history=await (await call(bills+'?tableNo=55',cashier)).json();
+ assert.equal(history.rounds.length,0);
+ assert.equal(history.history[0].totalPaise,2500);
+ assert.equal(history.history[0].snapshot.length,2);
+ await assert.rejects(db.bill.update({where:{id:receipt.id},data:{payment:'CASH'}}),/cannot be edited/);
+ const reverse=bills+'/'+receipt.id+'/reverse';
+ assert.equal((await call(reverse,cashier,{reason:' '})).status,400);
+ assert.equal((await call(reverse,cashier,{reason:'wrong table'})).status,201);
+ assert.equal((await call(reverse,cashier,{reason:'again'})).status,409);
+ const second=a+'-second';
+ ids.push(second);
+ await db.outlet.create({data:{id:second,name:'Second',companyId:a}});
+ await db.staff.create({data:{id:second,outletId:second,role:'CASHIER',pinHash}});
+ const historic=async(outletId:string,stamp:string,amount:number)=>db.bill.create({data:{outletId,staffId:outletId,
+   payment:'CASH',tableNo:1,clientId:randomUUID(),snapshot:[],totalPaise:amount,createdAt:new Date('2025-01-'+stamp+'+05:30')}});
+ const early=await historic(a,'01T06:00:00',100);
+ await historic(a,'01T14:00:00',200);
+ await historic(second,'01T22:00:00',300);
+ await historic(b,'01T15:00:00',9000);
+ await historic(a,'02T05:59:59',400);
+ await historic(a,'02T06:00:00',500);
+ await db.reversal.create({data:{outletId:a,billId:early.id,staffId:a,reason:'mistake',createdAt:new Date('2025-01-02T07:00:00+05:30')}});
+ const report='reports/day?date=2025-01-01&outletId=';
+ assert.equal((await call(report+a)).status,401);
+ assert.equal((await call(report+b,viewer)).status,404);
+ assert.equal((await call(report+a,cashier)).status,403);
+ assert.equal((await call(report+'all',manager)).status,404);
+ assert.equal((await call(report.replace('2025','2099')+a,viewer)).status,409);
+ const day=await (await call(report+'all',viewer)).json();
+ assert.equal(day.totals.net,1000);
+ assert.equal(day.outlets.reduce((n:number,o:any)=>n+o.net,0),1000);
+ assert.equal((await (await call(report+a,manager)).json()).totals.net,700);
+ for(const [shift,total] of [['06',100],['14',200],['22',700]]){
+   assert.equal((await (await call(report+'all&shift='+shift,admin)).json()).totals.net,total);
+ }
+ const next=await (await call(report.replace('01-01','01-02')+a,viewer)).json();
+ assert.deepEqual([next.totals.gross,next.totals.reversed,next.totals.net,next.totals.payments.CASH],[500,100,400,400]);
+ assert.equal(next.entries[1].reason,'mistake');
  assert.equal((await call('table',qr)).status,200);
  assert.equal((await call('orders',qr,{...order,tableNo:4})).status,403);
  assert.equal((await call('orders',ca,{...order,source:'COUNTER'})).status,403);
