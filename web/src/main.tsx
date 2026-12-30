@@ -61,6 +61,7 @@ function App(){
  return <main><header><strong>TableTurn</strong><span>{login.user.outlet.name}</span>
  <button onClick={()=>{if(login.user.role==='GUEST')location.hash='';else void request('auth/logout',login.token,{}).catch(()=>{});setLogin(null)}}>Sign out</button></header>
  {login.user.role!=='VIEWER'&&<SoldOut {...login}/>}
+ {["ADMIN","CAPTAIN","SHIFT_MANAGER","KITCHEN"].includes(login.user.role)&&<Bookings {...login}/>}
  {['ADMIN','SHIFT_MANAGER'].includes(login.user.role)&&<OutletControls {...login}/>}
  {['CAPTAIN','CASHIER','GUEST','SHIFT_MANAGER'].includes(login.user.role)?<Captain {...login}/>:
  login.user.role==='KITCHEN'?<Kitchen {...login}/>:
@@ -342,3 +343,115 @@ function Kitchen({user,token}:Login){
  </section>)}</>
 }
 createRoot(document.getElementById('root')!).render(<App/>);
+
+type Booking={clientId:string,operator:string,bus:string,passengers:number,meals:number,eta:string};
+type Forecast=Booking & {revision:number};
+function Bookings({user,token}:Login){
+ const kitchen=user.role==='KITCHEN';
+ const path='outlets/'+encodeURIComponent(user.outletId)+'/bookings';
+ const prefix='tt:booking:'+JSON.stringify([user.outletId,user.id])+':';
+ const [rows,setRows]=useState<Forecast[]>([]);
+ const [waiting,setWaiting]=useState<Booking[]>([]);
+ const [offline,setOffline]=useState(!navigator.onLine);
+ const [now,setNow]=useState(Date.now());
+ const [notice,setNotice]=useState('');
+ const [issue,setIssue]=useState('');
+ const trigger=useRef(()=>{});
+ useEffect(()=>{
+   let active=true,busy=false,again=false;
+   function queue(){
+     if(kitchen)return [];
+     const list=Object.keys(localStorage).filter(k=>k.startsWith(prefix)).sort().map(key=>({
+       key,body:JSON.parse(localStorage.getItem(key)!) as Booking
+     }));
+     if(active)setWaiting(list.map(x=>x.body));
+     return list;
+   }
+   async function sync(){
+     if(!active)return;
+     if(busy){again=true;return}
+     busy=true;
+     try{
+       const pending=queue();
+       if(!navigator.onLine){setOffline(true);return}
+       if(!pending.length)setIssue('');
+       for(const {key,body} of pending){
+         if(!active)return;
+         try{await request(path,token,body)}
+         catch(err){
+           if(!active)return;
+           if(/400|409/.test(String(err))){setIssue('Check booking '+body.bus+' with a manager. Sync paused to prevent duplicates.');break}
+           throw err;
+         }
+         localStorage.removeItem(key);
+         queue();
+       }
+       if(!active)return;
+       const result=await request(path,token);
+       if(active){setRows(result.rows);setNow(result.now);setOffline(!navigator.onLine)}
+     }catch(err){
+       if(active){setOffline(true);if(String(err).includes('401'))setIssue('Sign in again to resume updates.')}
+     }finally{
+       busy=false;
+       if(again&&active){again=false;void sync()}
+     }
+   }
+   const disconnected=()=>setOffline(true);
+   trigger.current=()=>void sync();
+   const timer=setInterval(sync,5000);
+   window.addEventListener('offline',disconnected);
+   window.addEventListener('online',sync);
+   window.addEventListener('storage',sync);
+   void sync();
+   return ()=>{active=false;clearInterval(timer);window.removeEventListener('offline',disconnected);
+     window.removeEventListener('online',sync);window.removeEventListener('storage',sync)};
+ },[prefix,token,path,kitchen]);
+ async function change(row:Forecast,status:string,eta?:string){
+   if(status!=='EXPECTED'&&!confirm((status==='ARRIVED'?'Confirm arrival of ':'Cancel booking for ')+row.bus+'?'))return;
+   try{
+     await request(path+'/'+row.clientId,token,{revision:row.revision,status,eta});
+     setNotice(status==='ARRIVED'?'Arrival confirmed. Enter the order separately.':status==='CANCELLED'?'Booking cancelled.':'Arrival time updated.');
+   }catch{setNotice('Update unconfirmed. Check the latest bookings before retrying.')}
+   trigger.current();
+ }
+ const display=(b:Booking)=><><b>{b.bus} · {b.operator}</b>
+ <p>{new Date(b.eta).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})} IST · {b.passengers} passengers · <b>{b.meals} meals</b></p></>;
+ const board=<>{offline&&<p role="alert" className="warn">Offline – updates pending</p>}
+ {issue&&<p role="alert">{issue}</p>}
+ {rows.map(row=><section key={row.clientId}>{display(row)}
+ {Date.parse(row.eta)<now&&<p className="warn">Overdue · Awaiting arrival</p>}
+ {!kitchen&&<><button disabled={offline} onClick={()=>void change(row,'ARRIVED')}>Confirm arrival</button>{' '}
+ <button disabled={offline} onClick={()=>void change(row,'CANCELLED')}>Cancel booking</button>
+ <details><summary>Change arrival time</summary><form onSubmit={e=>{
+   e.preventDefault();const eta=new Date(new FormData(e.currentTarget).get('time')+'+05:30');
+   if(!(eta.getTime()>Date.now()))return setNotice('Choose a future arrival time.');
+   void change(row,'EXPECTED',eta.toISOString());
+ }}><label>New arrival IST<input type="datetime-local" name="time" required/></label>
+ <button disabled={offline}>Update time</button></form></details></>}
+ </section>)}</>;
+ if(kitchen)return <div><h2>Bus arrivals · Next 60 min</h2>{board}</div>;
+ return <><strong>Bus bookings · {waiting.length} waiting</strong>
+ {waiting.length>0&&<div className="warn">Tell the kitchen about urgent bookings in person.
+ {waiting.map(b=><div key={b.clientId}><b>Waiting – not sent</b><br/>{display(b)}</div>)}
+ <button onClick={()=>trigger.current()}>Retry bookings</button></div>}
+ <details><summary>Pre-book a bus · {rows.length} expected</summary>
+ <form onSubmit={e=>{
+   e.preventDefault();
+   const f=new FormData(e.currentTarget),operator=String(f.get('operator')).trim(),bus=String(f.get('bus')).trim();
+   const eta=new Date(f.get('eta')+'+05:30');
+   if(!operator||!bus||!(eta.getTime()>Date.now()))return setNotice('Enter operator, bus and a future arrival time.');
+   try{
+     const body={operator,bus,passengers:Number(f.get('passengers')),meals:Number(f.get('meals')),eta:eta.toISOString(),clientId:crypto.randomUUID()};
+     localStorage.setItem(prefix+Date.now()+':'+body.clientId,JSON.stringify(body));
+     setWaiting(old=>[...old,body]);e.currentTarget.reset();setNotice('Saved on this tablet. Check waiting count before leaving.');trigger.current();
+   }catch{setNotice('Could not save. Check device storage and try again.')}
+ }}>
+ <p>Outlet · {user.outlet.name}</p>
+ <label>Operator<input name="operator" maxLength={100} required/></label>
+ <label>Bus number<input name="bus" maxLength={32} required/></label>
+ <label>Passengers<input name="passengers" type="number" min="1" max="9999" required/></label>
+ <label>Meal quantity<input name="meals" type="number" min="1" max="9999" required/></label>
+ <label>Expected arrival IST<input type="datetime-local" name="eta" required/></label>
+ <button>Save booking</button></form>
+ <p role="status">{notice}</p>{board}</details></>
+}
