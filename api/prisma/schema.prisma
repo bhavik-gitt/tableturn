@@ -47,6 +47,7 @@ enum Role {
 }
 
 model Staff {
+  approvals Cancellation[]
   id        String    @id
   outletId  String
   outlet    Outlet    @relation(fields: [outletId], references: [id])
@@ -95,6 +96,9 @@ model Item {
 }
 
 model Ticket {
+  cancellations Cancellation[]
+  originalLines Json?
+  stockDay String?
   groupId String?
   group BusGroup? @relation(fields:[groupId,outletId],references:[id,outletId])
   billId String?
@@ -144,6 +148,7 @@ model MenuImport {
 }
 
 model StationSlip {
+  startedAt DateTime?
   id String @id @default(uuid())
   ticketId String
   stationId String
@@ -237,4 +242,25 @@ model BusGroup {
   bill Bill?
   @@unique([id,outletId])
   @@index([outletId,closedAt])
+}
+
+model Cancellation {
+  id String @id @default(uuid())
+  outletId String
+  ticketId String
+  managerId String
+  clientId String
+  itemId String
+  qty Int
+  amountPaise Int
+  reason String
+  note String
+  unused Boolean
+  restored Boolean
+  started Boolean
+  createdAt DateTime @default(now())
+  manager Staff @relation(fields:[managerId,outletId],references:[id,outletId])
+  ticket Ticket @relation(fields:[ticketId,outletId],references:[id,outletId])
+  @@unique([outletId,clientId])
+  @@index([outletId,createdAt])
 }
