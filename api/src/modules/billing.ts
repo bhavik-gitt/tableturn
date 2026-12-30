@@ -6,8 +6,89 @@ import {api} from './auth/routes.js';
 export async function lockTable(tx:Prisma.TransactionClient,outlet:string,no:number){
   await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${outlet},${no}::bigint))`;
 }
+const groups='/outlets/:id/groups';
+const seats=z.array(z.number().int().min(1).max(60)).min(1).max(60)
+  .refine(a=>new Set(a).size===a.length).transform(a=>a.sort((x,y)=>x-y));
+const count=z.number().int().min(0).max(9999);
+const arrival=z.object({key:z.string().min(1),vehicle:z.string().trim().toUpperCase().regex(/^[A-Z0-9 -]{2,32}$/)
+  .transform(s=>s.replace(/[- ]/g,'')).refine(s=>s.length>=2),
+  passengers:count.min(1),drivers:count,cleaners:count,tables:seats}).strict();
+const standard=(g:{deal:string,terms:string})=>/^menu rate$/i.test(g.deal.trim())&&/^cash$/i.test(g.terms.trim());
+api.use(groups,(req,res,next)=>{
+  if(req.params.id!==res.locals.user.outletId)return res.sendStatus(404);
+  next();
+});
+api.get(groups+'/tables',async(_req,res)=>{
+  const {role,outletId,tableNo}=res.locals.user;
+  const guest=role==='GUEST';
+  if(!guest&&!['SHIFT_MANAGER','CAPTAIN','CASHIER'].includes(role))return res.sendStatus(403);
+  const active=await db.busGroup.findMany({where:{outletId,closedAt:null,...(guest?{tables:{has:tableNo}}:{})},
+    select:{id:true,tables:true,vehicle:true}});
+  res.json(active.flatMap(g=>(guest?[tableNo]:g.tables).map(no=>({no,id:g.id,...(guest?{}:{vehicle:g.vehicle})}))));
+});
+api.get(groups,async(_req,res)=>{
+  const {role,outletId}=res.locals.user;
+  if(!['SHIFT_MANAGER','CASHIER'].includes(role))return res.sendStatus(403);
+  const operators=role==='SHIFT_MANAGER'?await db.operator.findMany({where:{outletId},select:{key:true,name:true,deal:true,payment:true}}):[];
+  const rows=await db.busGroup.findMany({where:{outletId,closedAt:null},orderBy:{arrivedAt:'asc'},
+    include:{tickets:{select:{id:true,tableNo:true,status:true,totalPaise:true,lines:true}}}});
+  const now=Date.now();
+  res.json({operators,rows:rows.map(g=>({...g,standard:standard(g),minutes:Math.floor((now-g.arrivedAt.getTime())/60000)}))});
+});
+async function free(tx:Prisma.TransactionClient,outletId:string,tables:number[]){
+  for(const t of tables)await lockTable(tx,outletId,t);
+  return !await tx.busGroup.count({where:{outletId,closedAt:null,tables:{hasSome:tables}}})&&
+    !await tx.ticket.count({where:{outletId,billId:null,tableNo:{in:tables}}});
+}
+api.post(groups,async(req,res)=>{
+  const {role,outletId,id:staffId}=res.locals.user;
+  if(role!=='SHIFT_MANAGER')return res.sendStatus(403);
+  const body=arrival.safeParse(req.body);
+  if(!body.success)return res.sendStatus(400);
+  const {key,...data}=body.data;
+  const op=await db.operator.findUnique({where:{outletId_key:{outletId,key}}});
+  if(!op)return res.sendStatus(404);
+  try{
+    const group=await db.$transaction(async tx=>{
+      if(!await free(tx,outletId,data.tables))return null;
+      return tx.busGroup.create({data:{...data,operator:op.name,deal:op.deal,terms:op.payment,outletId,staffId}});
+    });
+    if(!group)return res.sendStatus(409);
+    res.status(201).json(group);
+  }catch(err){
+    if(err instanceof Prisma.PrismaClientKnownRequestError&&err.code==='P2002')return res.sendStatus(409);
+    throw err;
+  }
+});
+async function lockedGroup(tx:Prisma.TransactionClient,outletId:string,id:string){
+  await tx.$queryRaw`SELECT id FROM "BusGroup" WHERE id=${id} AND "outletId"=${outletId} FOR UPDATE`;
+  return tx.busGroup.findFirst({where:{id,outletId}});
+}
+api.post(groups+'/:group/tables',async(req,res)=>{
+  const {role,outletId}=res.locals.user;
+  if(role!=='SHIFT_MANAGER')return res.sendStatus(403);
+  const parsed=z.union([z.object({tables:seats}).strict(),z.object({cancelEmpty:z.literal(true)}).strict()]).safeParse(req.body);
+  const id=req.params.group;
+  if(!parsed.success||typeof id!=='string')return res.sendStatus(400);
+  const body=parsed.data;
+  const code=await db.$transaction(async tx=>{
+    const g=await lockedGroup(tx,outletId,id);
+    if(!g||g.closedAt)return 404;
+    if('tables' in body){
+      if(!await free(tx,outletId,body.tables))return 409;
+      await tx.busGroup.update({where:{id},data:{tables:[...g.tables,...body.tables].sort((a,b)=>a-b)}});
+    }else{
+      for(const no of g.tables)await lockTable(tx,outletId,no);
+      if(await tx.ticket.count({where:{outletId,groupId:id}}))return 409;
+      await tx.busGroup.update({where:{id},data:{closedAt:new Date()}});
+    }
+    return 204;
+  });
+  res.sendStatus(code);
+});
+
 const base='/outlets/:id/bills';
-const input=z.object({clientId:z.string().uuid(),tableNo:z.number().int().min(1).max(60),
+const input=z.object({groupId:z.string().uuid().optional(),clientId:z.string().uuid(),tableNo:z.number().int().min(1).max(60),
   payment:z.enum(['CASH','CARD','UPI']),tickets:z.array(z.string().min(1)).min(1)}).strict();
 api.use(base,(req,res,next)=>{
   const {role,outletId}=res.locals.user;
@@ -20,9 +101,9 @@ api.get(base,async(req,res)=>{
   const tableNo=Number(req.query.tableNo);
   if(!Number.isInteger(tableNo)||tableNo<1||tableNo>60)return res.sendStatus(400);
   const [rounds,history]=await db.$transaction([
-    db.ticket.findMany({where:{outletId,tableNo,billId:null},orderBy:{createdAt:'asc'},
+    db.ticket.findMany({where:{outletId,tableNo,billId:null,groupId:null},orderBy:{createdAt:'asc'},
       select:{id:true,lines:true,totalPaise:true,status:true}}),
-    db.bill.findMany({where:{outletId,tableNo},orderBy:{createdAt:'desc'},take:20,include:{reversal:true}})
+    db.bill.findMany({where:{outletId,OR:[{tableNo},{group:{tables:{has:tableNo}}}]},orderBy:{createdAt:'desc'},take:20,include:{reversal:true,group:true}})
   ],{isolationLevel:'RepeatableRead'});
   res.json({rounds,history});
 });
@@ -30,23 +111,28 @@ api.post(base,async(req,res)=>{
   const parsed=input.safeParse(req.body);
   if(!parsed.success)return res.sendStatus(400);
   const {outletId,id:staffId}=res.locals.user;
-  const {payment,tableNo,tickets,clientId}=parsed.data;
+  const {payment,tableNo,tickets,clientId,groupId=null}=parsed.data;
   const ids=new Set(tickets);
   if(ids.size!==tickets.length)return res.sendStatus(400);
   const result=await db.$transaction(async tx=>{
-    await lockTable(tx,outletId,tableNo);
+    const group=groupId?await lockedGroup(tx,outletId,groupId):null;
+    if(groupId&&(!group||group.tables[0]!==tableNo||!standard(group)||payment!=='CASH'))return null;
+    for(const no of group?.tables??[tableNo])await lockTable(tx,outletId,no);
     await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${outletId}),hashtext(${clientId}))`;
     const old=await tx.bill.findUnique({where:{outletId_clientId:{outletId,clientId}},include:{rounds:{select:{id:true}}}});
-    if(old)return old.staffId===staffId&&old.tableNo===tableNo&&old.payment===payment&&
+    if(old)return old.groupId===groupId&&old.staffId===staffId&&old.tableNo===tableNo&&old.payment===payment&&
       old.rounds.length===ids.size&&old.rounds.every(r=>ids.has(r.id))?{id:old.id,code:200}:null;
-    const rounds=await tx.ticket.findMany({where:{outletId,tableNo,billId:null},orderBy:{createdAt:'asc'}});
+    if(group?.closedAt)return null;
+    const scope={outletId,groupId,billId:null,...(group?{}:{tableNo})};
+    const rounds=await tx.ticket.findMany({where:scope,orderBy:{createdAt:'asc'}});
     if(rounds.length!==ids.size||rounds.some(r=>!ids.has(r.id)||r.status!=='SERVED'))return null;
     const totalPaise=rounds.reduce((sum,r)=>sum+r.totalPaise,0);
     if(totalPaise>2147483647)return null;
-    const snapshot=rounds.map(r=>({id:r.id,lines:r.lines,totalPaise:r.totalPaise}));
-    const bill=await tx.bill.create({data:{staffId,outletId,clientId,tableNo,payment,totalPaise,snapshot,createdAt:new Date()}});
-    const changed=await tx.ticket.updateMany({where:{outletId,tableNo,billId:null,id:{in:tickets}},data:{billId:bill.id}});
+    const snapshot=rounds.map(r=>({id:r.id,tableNo:r.tableNo,lines:r.lines,totalPaise:r.totalPaise}));
+    const bill=await tx.bill.create({data:{groupId,staffId,outletId,clientId,tableNo,payment,totalPaise,snapshot,createdAt:new Date()}});
+    const changed=await tx.ticket.updateMany({where:{...scope,id:{in:tickets}},data:{billId:bill.id}});
     if(changed.count!==ids.size)throw Error('Table changed');
+    if(group)await tx.busGroup.update({where:{id:group.id},data:{closedAt:bill.createdAt}});
     return {code:201,id:bill.id};
   });
   if(!result)return res.sendStatus(409);
@@ -83,7 +169,7 @@ api.get('/reports/day',async(req,res)=>{
   const createdAt=period(date,shift);
   if(createdAt.lt.getTime()>Date.now())return res.status(409).json({error:'Period is still open'});
   const where={outletId:{in:outlets.map(o=>o.id)},createdAt};
-  const fields={id:true,payment:true,totalPaise:true,tableNo:true};
+  const fields={id:true,group:{select:{vehicle:true}},payment:true,totalPaise:true,tableNo:true};
   const [sales,refunds]=await db.$transaction([
     db.bill.findMany({where,select:{...fields,createdAt:true,outletId:true}}),
     db.reversal.findMany({where,select:{outletId:true,createdAt:true,reason:true,bill:{select:fields}}})
