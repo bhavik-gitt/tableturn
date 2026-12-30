@@ -7,7 +7,7 @@ import './style.css';
 type User={tableNo?:number,station?:{name:string},id:string,role:'CAPTAIN'|'KITCHEN'|'ADMIN'|'CASHIER'|'SHIFT_MANAGER'|'VIEWER'|'GUEST',outletId:string,outlet:{name:string},stationId:string};
 type Login={token:string,user:User};
 type Item={soldOut?:boolean,dailyLimit?:number|null,sold?:number,startMinute?:number,endMinute?:number,acPaise?:number,portion?:string,category?:string,id:string,name:string,hindi:string,pricePaise:number};
-type Ticket={group?:{vehicle:string},id:string,createdAt:string,tableNo:number,lines:(Item & {qty:number})[]};
+type Ticket={startedAt?:string,group?:{vehicle:string},id:string,createdAt:string,tableNo:number,lines:(Item & {qty:number})[]};
 async function request(path:string,token='',data?:unknown) {
   const r=await fetch('/api/v1/'+path,{
     signal:AbortSignal.timeout(15000),method:data?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
@@ -62,6 +62,7 @@ function App(){
  <button onClick={()=>{if(login.user.role==='GUEST')location.hash='';else void request('auth/logout',login.token,{}).catch(()=>{});setLogin(null)}}>Sign out</button></header>
  {login.user.role!=='VIEWER'&&<SoldOut {...login}/>}
  {["SHIFT_MANAGER","CASHIER"].includes(login.user.role)&&<BusDesk {...login}/>}
+ {login.user.role==="SHIFT_MANAGER"&&<CancelDesk {...login}/>}
  {login.user.role==="CASHIER"&&<Checkout {...login}/>}
  {["ADMIN","SHIFT_MANAGER","VIEWER"].includes(login.user.role)&&<Reports {...login}/>}
  {["ADMIN","CAPTAIN","SHIFT_MANAGER","KITCHEN"].includes(login.user.role)&&<Bookings {...login}/>}
@@ -191,7 +192,7 @@ function Captain({user,token}:Login){
  const group=seats.find(s=>s.no===table);
  const label=({CAPTAIN:'Captain',CASHIER:'Counter',GUEST:'Table QR',SHIFT_MANAGER:'Order desk'} as Record<string,string>)[user.role];
  const [note,setNote]=useState('');
- type Order={clientId:string,tableNo:number,lines:{itemId:string,qty:number}[]};
+ type Order={clientId:string,tableNo:number,lines:{itemId:string,qty:number,name?:string}[]};
  const legacy=user.role==='CAPTAIN'?'tt:pending:'+user.id:'tt:no-legacy';
  const prefix='tt:v2:'+JSON.stringify([user.outletId,user.id])+':';
  const [pending,setPending]=useState<Order[]>([]);
@@ -228,7 +229,7 @@ function Captain({user,token}:Login){
          throw Error('Missing confirmation');
        if(key!==legacy||JSON.parse(localStorage.getItem(key)||'null')?.clientId===body.clientId)
          localStorage.removeItem(key);
-       if(active.current)setNote('Table '+saved.tableNo+' · Sent to kitchen · ₹'+saved.totalPaise/100);
+       if(active.current)setNote(saved.status==='CANCELLED'?'This order was already cancelled.':'Table '+saved.tableNo+' · Sent to kitchen · ₹'+saved.totalPaise/100);
      }
    }catch(error){
      if(active.current&&/409|404/.test(String(error))){
@@ -272,7 +273,7 @@ function Captain({user,token}:Login){
  function send(){
    try{
      const body={clientId:crypto.randomUUID(),tableNo:table,groupId:group?.id??null,
-       lines:menu.filter(i=>qty[i.id]).map(i=>({itemId:i.id,qty:qty[i.id]}))};
+       lines:menu.filter(i=>qty[i.id]).map(i=>({itemId:i.id,qty:qty[i.id],name:i.name}))};
      const keys=readQueue();
      const last=keys.at(-1)?.key;
      const previous=last?.startsWith(prefix)?Number(last.slice(prefix.length).split(':')[0]):0;
@@ -287,8 +288,10 @@ function Captain({user,token}:Login){
  return <><h1>ऑर्डर लें · Take order</h1><small>{label}</small>
  {pending.length>0&&<div aria-live="polite">
    <strong>प्रतीक्षा में · Waiting ({pending.length})</strong>
+   <p>Tell the kitchen about urgent orders and confirm them again when the tablet reconnects.</p>
    {pending.map(order=><p className="warn" key={order.clientId}>
      Waiting – not sent · Table {order.tableNo} · {order.lines.reduce((sum,l)=>sum+l.qty,0)} items
+     <br/>{order.lines.map(l=>l.qty+' × '+(l.name||l.itemId)).join(' · ')}
    </p>)}
    {pending[0].clientId===rejected&&<button disabled={busy} onClick={()=>{
      const first=readQueue()[0];
@@ -345,6 +348,10 @@ function Kitchen({user,token}:Login){
  {live&&!tickets.length&&<p>कोई ऑर्डर नहीं · No tickets yet</p>}
  {tickets.map(t=><section key={t.id}><b>{t.group&&<span className="warn">बस · {t.group.vehicle} </span>} टेबल {t.tableNo} · {new Date(t.createdAt).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata'})}</b>
  {t.lines.map(i=><h2 key={i.id}>{i.qty} × {i.hindi} {i.portion==='Half'?'आधा':i.portion==='Full'?'पूरा':''} <small>{i.name}</small></h2>)}
+ {t.startedAt?<p>बन रहा है · Cooking</p>:<button disabled={!live} onClick={async()=>{
+   try{await request('kitchen/tickets/'+encodeURIComponent(t.id)+'/start',token,{});setProblem('')}
+   catch{setProblem('Could not confirm start. Check the ticket.')}
+ }}>शुरू · Start cooking</button>}{' '}
  <button disabled={!live} onClick={async()=>{
    try{await request('kitchen/tickets/'+encodeURIComponent(t.id)+'/ready',token,{});
      setTickets(rows=>rows.filter(x=>x.id!==t.id));setProblem('');
@@ -654,4 +661,65 @@ function BusCopy({outlet,bill,group:g}:{outlet:string,bill:Receipt,group:Bus}){
  {bill.snapshot.map(r=><section key={r.id}>Table {r.tableNo}<Lines round={r}/></section>)}
  <b>Total · {money(bill.totalPaise)} · {bill.payment}</b>
  <p>Conductor signature ____________________</p></div>)}</div></>
+}
+
+type Approval={id:string,managerId:string,createdAt:string,reason:string,note:string,amountPaise:number,
+ qty:number,itemId:string,ticket:{originalLines:Item[]},restored:boolean};
+type CancelData={orders:(Ticket & {status:string})[],history:Approval[]};
+function CancelDesk({user,token}:Login){
+ const [table,setTable]=useState(1);
+ const [data,setData]=useState<CancelData>();
+ const [message,setMessage]=useState('');
+ const [busy,setBusy]=useState(false);
+ async function load(){
+   setBusy(true);setMessage('');
+   try{
+     setData(await request('outlets/'+encodeURIComponent(user.outletId)+'/cancellations?tableNo='+table,token));
+   }catch{setData(undefined);setMessage('Check your connection and reload before approving.')}
+   finally{setBusy(false)}
+ }
+ async function approve(order:Ticket,line:Item & {qty:number},form:HTMLFormElement){
+   const f=new FormData(form);
+   const reason=String(f.get('reason')),note=String(f.get('note')).trim(),qty=Number(f.get('qty'));
+   if(reason==='Other'&&!note){setMessage('Enter a note for Other.');return}
+   if(!confirm('Cancel '+qty+' × '+line.name+' at table '+table+'? Confirm with the kitchen.'))return;
+   setBusy(true);setMessage('');
+   try{
+     const record=await request('orders/'+order.id+'/cancel',token,{
+       clientId:crypto.randomUUID(),itemId:line.id,expectedQty:line.qty,qty,reason,note,unused:f.has('unused')
+     });
+     setData(undefined);
+     setMessage('Cancellation recorded. '+(record.restored?'Stock restored.':'Stock unchanged.')+' Reload to review.');
+   }catch{setData(undefined);setMessage('Cancellation unconfirmed. Reload and check the history before retrying.')}
+   finally{setBusy(false)}
+ }
+ return <details><summary>Manager · Item cancellations</summary>
+ <fieldset disabled={busy}><label>Review table<select value={table} onChange={e=>{
+   setTable(Number(e.target.value));setData(undefined);setMessage('');
+ }}>{Array.from({length:60},(_,i)=><option key={i} value={i+1}>Table {i+1}</option>)}</select></label>
+ <button onClick={()=>void load()}>Load rounds</button>
+ <p role="status">{message}</p>
+ {data&&!data.orders.length&&<p>No cancellable rounds at this table.</p>}
+ {data?.orders.map(order=><section key={order.id}>
+ <b>Table {table} · {order.status} {order.group?.vehicle}</b>
+ <small>{ist(order.createdAt)} IST · {order.id.slice(0,8)}</small>
+ {order.lines.map(line=><form key={line.id+'-'+line.qty+'-'+order.status} onSubmit={e=>{
+   e.preventDefault();void approve(order,line,e.currentTarget);
+ }}>
+ <b>{line.qty} × {line.name} · {line.portion}</b>
+ <label>Quantity to cancel<input type="number" min="1" max={line.qty} required name="qty" defaultValue="1"/></label>
+ <label>Cancellation reason<select name="reason" required defaultValue="">
+ <option value="">Select a reason</option>
+ {['Guest changed mind','Wrong entry','Item not available','Delay','Other'].map(r=><option key={r}>{r}</option>)}</select></label>
+ <label>Note (required for Other)<input name="note" maxLength={300}/></label>
+ {order.status==='SENT'&&<label><input type="checkbox" name="unused" style={{display:'inline',width:24,minWidth:24,minHeight:24}}/>
+ Kitchen confirmed unused · return to today's limit if eligible</label>}
+ <button>Approve cancellation</button>
+ </form>)}</section>)}
+ {data&&<h3>Recent cancellations · Table {table}</h3>}
+ {data?.history.map(c=><section key={c.id}>
+ <b>{c.qty} × {c.ticket.originalLines.find(l=>l.id===c.itemId)?.name||c.itemId} · {money(c.amountPaise)}</b>
+ <p>{c.reason} {c.note} · {c.restored?'Stock restored':'Stock unchanged'}</p>
+ <small>{ist(c.createdAt)} IST · {c.managerId}</small>
+ </section>)}</fieldset></details>
 }

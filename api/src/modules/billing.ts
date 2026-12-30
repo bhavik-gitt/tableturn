@@ -31,14 +31,14 @@ api.get(groups,async(_req,res)=>{
   if(!['SHIFT_MANAGER','CASHIER'].includes(role))return res.sendStatus(403);
   const operators=role==='SHIFT_MANAGER'?await db.operator.findMany({where:{outletId},select:{key:true,name:true,deal:true,payment:true}}):[];
   const rows=await db.busGroup.findMany({where:{outletId,closedAt:null},orderBy:{arrivedAt:'asc'},
-    include:{tickets:{select:{id:true,tableNo:true,status:true,totalPaise:true,lines:true}}}});
+    include:{tickets:{where:{status:{not:'CANCELLED'}},select:{id:true,tableNo:true,status:true,totalPaise:true,lines:true}}}});
   const now=Date.now();
   res.json({operators,rows:rows.map(g=>({...g,standard:standard(g),minutes:Math.floor((now-g.arrivedAt.getTime())/60000)}))});
 });
 async function free(tx:Prisma.TransactionClient,outletId:string,tables:number[]){
   for(const t of tables)await lockTable(tx,outletId,t);
   return !await tx.busGroup.count({where:{outletId,closedAt:null,tables:{hasSome:tables}}})&&
-    !await tx.ticket.count({where:{outletId,billId:null,tableNo:{in:tables}}});
+    !await tx.ticket.count({where:{outletId,billId:null,status:{not:'CANCELLED'},tableNo:{in:tables}}});
 }
 api.post(groups,async(req,res)=>{
   const {role,outletId,id:staffId}=res.locals.user;
@@ -79,7 +79,7 @@ api.post(groups+'/:group/tables',async(req,res)=>{
       await tx.busGroup.update({where:{id},data:{tables:[...g.tables,...body.tables].sort((a,b)=>a-b)}});
     }else{
       for(const no of g.tables)await lockTable(tx,outletId,no);
-      if(await tx.ticket.count({where:{outletId,groupId:id}}))return 409;
+      if(await tx.ticket.count({where:{outletId,groupId:id,status:{not:'CANCELLED'}}}))return 409;
       await tx.busGroup.update({where:{id},data:{closedAt:new Date()}});
     }
     return 204;
@@ -101,7 +101,7 @@ api.get(base,async(req,res)=>{
   const tableNo=Number(req.query.tableNo);
   if(!Number.isInteger(tableNo)||tableNo<1||tableNo>60)return res.sendStatus(400);
   const [rounds,history]=await db.$transaction([
-    db.ticket.findMany({where:{outletId,tableNo,billId:null,groupId:null},orderBy:{createdAt:'asc'},
+    db.ticket.findMany({where:{outletId,tableNo,billId:null,groupId:null,status:{not:'CANCELLED'}},orderBy:{createdAt:'asc'},
       select:{id:true,lines:true,totalPaise:true,status:true}}),
     db.bill.findMany({where:{outletId,OR:[{tableNo},{group:{tables:{has:tableNo}}}]},orderBy:{createdAt:'desc'},take:20,include:{reversal:true,group:true}})
   ],{isolationLevel:'RepeatableRead'});
@@ -123,7 +123,7 @@ api.post(base,async(req,res)=>{
     if(old)return old.groupId===groupId&&old.staffId===staffId&&old.tableNo===tableNo&&old.payment===payment&&
       old.rounds.length===ids.size&&old.rounds.every(r=>ids.has(r.id))?{id:old.id,code:200}:null;
     if(group?.closedAt)return null;
-    const scope={outletId,groupId,billId:null,...(group?{}:{tableNo})};
+    const scope={outletId,groupId,billId:null,status:{not:'CANCELLED'},...(group?{}:{tableNo})};
     const rounds=await tx.ticket.findMany({where:scope,orderBy:{createdAt:'asc'}});
     if(rounds.length!==ids.size||rounds.some(r=>!ids.has(r.id)||r.status!=='SERVED'))return null;
     const totalPaise=rounds.reduce((sum,r)=>sum+r.totalPaise,0);

@@ -98,7 +98,7 @@ api.post('/orders',async(req,res)=>{
       await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${outletId}),hashtext(${clientId}))`;
       const old=await tx.ticket.findUnique({where:{outletId_clientId:{outletId,clientId}}});
       if(old){
-        const saved=old.lines as {id:string,qty:number}[];
+        const saved=(old.originalLines??old.lines) as {id:string,qty:number}[];
         if(old.groupId!==groupId||old.staffId!==staffId||old.source!==source||old.tableNo!==tableNo||saved.length!==lines.length||
            saved.some((l,i)=>l.id!==lines[i].itemId||l.qty!==lines[i].qty))throw new Refused(409,'Order ID conflict');
         return {order:old,stations:[] as string[]};
@@ -125,7 +125,7 @@ api.post('/orders',async(req,res)=>{
         await tx.item.update({where:{id:line.id},data:{sold,businessDate:clock.day}});
       }
       const stations=[...new Set(detail.map(d=>d.stationId))];
-      const order=await tx.ticket.create({data:{groupId,outletId,staffId,clientId,source,stationId:stations[0],tableNo,lines:detail,totalPaise}});
+      const order=await tx.ticket.create({data:{stockDay:clock.day,groupId,outletId,staffId,clientId,source,stationId:stations[0],tableNo,lines:detail,totalPaise}});
       await tx.stationSlip.createMany({data:stations.map(stationId=>({stationId,outletId,ticketId:order.id,
         lines:detail.filter(l=>l.stationId===stationId)}))});
       return {order,stations};
@@ -246,4 +246,97 @@ api.post(bookings+'/:clientId',async(req,res)=>{
     data:{status,eta,revision:{increment:1}}});
   if(result.count)return res.sendStatus(204);
   res.sendStatus(await db.booking.count({where:key})?409:404);
+});
+
+api.post('/kitchen/tickets/:id/start',async(req,res)=>{
+  const {role,outletId,stationId}=res.locals.user;
+  if(role!=='KITCHEN'||!stationId)return res.sendStatus(403);
+  const slip=await db.stationSlip.findFirst({where:{id:req.params.id,outletId,stationId}});
+  if(!slip)return res.sendStatus(404);
+  const ok=await db.$transaction(async tx=>{
+    await tx.$queryRaw`SELECT id FROM "Ticket" WHERE id=${slip.ticketId} FOR UPDATE`;
+    const started=await tx.stationSlip.updateMany({where:{id:slip.id,ready:false,startedAt:null},data:{startedAt:new Date()}});
+    if(!started.count)return false;
+    await tx.ticket.updateMany({where:{id:slip.ticketId,status:'SENT'},data:{status:'PREPARING'}});
+    return true;
+  });
+  if(!ok)return res.sendStatus(409);
+  req.app.get('io')?.to(stationId).emit('ticketsChanged');
+  res.sendStatus(204);
+});
+
+api.get('/outlets/:id/cancellations',async(req,res)=>{
+  const {role,outletId}=res.locals.user;
+  if(outletId!==req.params.id)return res.sendStatus(404);
+  if(role!=='SHIFT_MANAGER')return res.sendStatus(403);
+  const tableNo=Number(req.query.tableNo);
+  if(!Number.isInteger(tableNo)||tableNo<1||tableNo>60)return res.sendStatus(400);
+  const [orders,history]=await db.$transaction([
+    db.ticket.findMany({where:{outletId,tableNo,billId:null,status:{in:['SENT','READY','PREPARING']}},
+      select:{id:true,createdAt:true,status:true,lines:true,group:{select:{vehicle:true}}},orderBy:{createdAt:'asc'}}),
+    db.cancellation.findMany({where:{outletId,ticket:{tableNo}},orderBy:{createdAt:'desc'},take:20,
+      include:{ticket:{select:{originalLines:true}}}})
+  ],{isolationLevel:'RepeatableRead'});
+  res.json({orders,history});
+});
+const cancelInput=z.object({
+  clientId:z.string().uuid(),itemId:z.string().min(1).max(80),
+  qty:z.number().int().positive().max(99),expectedQty:z.number().int().positive().max(99),
+  reason:z.enum(['Guest changed mind','Wrong entry','Item not available','Delay','Other']),
+  note:z.string().trim().max(300).default(''),unused:z.boolean()
+}).strict().refine(x=>x.reason!=='Other'||!!x.note);
+type OrderedLine={id:string,stationId:string,pricePaise:number,qty:number,name:string};
+api.post('/orders/:id/cancel',async(req,res)=>{
+  const {role,outletId,id:managerId}=res.locals.user;
+  if(role!=='SHIFT_MANAGER')return res.sendStatus(403);
+  const ticketId=req.params.id;
+  const parsed=cancelInput.safeParse(req.body);
+  if(!parsed.success)return res.sendStatus(400);
+  const {clientId,itemId,qty,expectedQty,reason,note,unused}=parsed.data;
+  const order=await db.ticket.findFirst({where:{id:ticketId,outletId},select:{tableNo:true}});
+  if(!order)return res.sendStatus(404);
+  try{
+    const result=await db.$transaction(async tx=>{
+      await lockTable(tx,outletId,order.tableNo);
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${outletId}),hashtext(${clientId}))`;
+      await tx.$queryRaw`SELECT id FROM "Ticket" WHERE id=${ticketId} FOR UPDATE`;
+      const old=await tx.cancellation.findUnique({where:{outletId_clientId:{outletId,clientId}}});
+      if(old){
+        if(old.ticketId!==ticketId||old.managerId!==managerId||old.itemId!==itemId||old.qty!==qty||
+           old.reason!==reason||old.note!==note||old.unused!==unused)throw new Refused(409,'Conflicting cancellation');
+        return {record:old,station:null};
+      }
+      const ticket=await tx.ticket.findUniqueOrThrow({where:{id:ticketId},include:{slips:true}});
+      if(ticket.billId||['SERVED','CANCELLED'].includes(ticket.status))throw new Refused(409,'Round already closed');
+      const lines=ticket.lines as OrderedLine[];
+      const line=lines.find(x=>x.id===itemId);
+      if(!line||line.qty!==expectedQty||qty>line.qty)throw new Refused(409,'Refresh quantities');
+      const slip=ticket.slips.find(s=>s.stationId===line.stationId);
+      if(!slip)throw new Refused(409,'Station needs review');
+      const started=ticket.status!=='SENT'||slip.ready||!!slip.startedAt;
+      if(started&&unused)throw new Refused(409,'Kitchen already started');
+      const next=lines.map(x=>x.id===itemId?{...x,qty:x.qty-qty}:x).filter(x=>x.qty>0);
+      const stationLines=next.filter(x=>x.stationId===slip.stationId);
+      await tx.stationSlip.update({where:{id:slip.id},data:{lines:stationLines,ready:slip.ready||!stationLines.length}});
+      const pending=await tx.stationSlip.count({where:{ticketId,ready:false}});
+      const status=!next.length?'CANCELLED':!pending?'READY':ticket.status;
+      const totalPaise=next.reduce((sum,x)=>sum+x.pricePaise*x.qty,0);
+      await tx.ticket.update({where:{id:ticketId},data:{lines:next,totalPaise,status,
+        originalLines:(ticket.originalLines??ticket.lines) as Prisma.InputJsonValue}});
+      let restored=false;
+      if(unused&&ticket.stockDay===serviceClock().day){
+        const change=await tx.item.updateMany({where:{id:itemId,businessDate:ticket.stockDay,sold:{gte:qty},
+          station:{outletId}},data:{sold:{decrement:qty}}});
+        restored=change.count===1;
+      }
+      const record=await tx.cancellation.create({data:{ticketId,outletId,managerId,clientId,itemId,qty,reason,note,
+        unused,started,restored,amountPaise:qty*line.pricePaise}});
+      return {record,station:slip.stationId};
+    });
+    if(result.station)req.app.get('io')?.to(result.station).emit('ticketsChanged');
+    res.status(result.station?201:200).json(result.record);
+  }catch(e){
+    if(e instanceof Refused)return res.status(e.status).json({error:e.message});
+    throw e;
+  }
 });
