@@ -136,7 +136,9 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
  await assert.rejects(db.bill.update({where:{id:receipt.id},data:{payment:'CASH'}}),/cannot be edited/);
  const reverse=bills+'/'+receipt.id+'/reverse';
  assert.equal((await call(reverse,cashier,{reason:' '})).status,400);
- assert.equal((await call(reverse,cashier,{reason:'wrong table'})).status,201);
+ const confirmation=await call(reverse,cashier,{reason:'wrong table'});
+ assert.equal(confirmation.status,201);
+ assert.equal((await confirmation.json()).billId,receipt.id);
  assert.equal((await call(reverse,cashier,{reason:'again'})).status,409);
  const second=a+'-second';
  ids.push(second);
