@@ -59,6 +59,7 @@ model Staff {
   orders    Ticket[]
   links TableLink[]
   bookings Booking[]
+  groups BusGroup[]
   bills Bill[]
   reversals Reversal[]
 
@@ -94,6 +95,8 @@ model Item {
 }
 
 model Ticket {
+  groupId String?
+  group BusGroup? @relation(fields:[groupId,outletId],references:[id,outletId])
   billId String?
   bill Bill? @relation(fields:[billId,outletId],references:[id,outletId])
   id         String   @id @default(uuid())
@@ -183,6 +186,9 @@ model Booking {
 }
 
 model Bill {
+  groupId String?
+  group BusGroup? @relation(fields:[groupId,outletId],references:[id,outletId])
+  @@unique([groupId,outletId])
   id String @id @default(uuid())
   outletId String
   staffId String
@@ -210,4 +216,25 @@ model Reversal {
   createdAt DateTime @default(now())
   @@unique([billId,outletId])
   @@index([outletId,createdAt])
+}
+
+model BusGroup {
+  id String @id @default(uuid())
+  outletId String
+  staffId String
+  staff Staff @relation(fields:[staffId,outletId],references:[id,outletId])
+  operator String
+  vehicle String
+  passengers Int
+  drivers Int
+  cleaners Int
+  deal String
+  terms String
+  tables Int[]
+  arrivedAt DateTime @default(now())
+  closedAt DateTime?
+  tickets Ticket[]
+  bill Bill?
+  @@unique([id,outletId])
+  @@index([outletId,closedAt])
 }

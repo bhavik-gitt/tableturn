@@ -7,6 +7,7 @@ import {Prisma} from '@prisma/client';
 import {api} from '../auth/routes.js';
 import {db} from '../../db.js';
 const input=z.object({
+  groupId:z.string().uuid().nullable().optional(),
   source:z.enum(["CAPTAIN","COUNTER","TABLE_QR","ORDER_DESK"]).optional(),clientId:z.string().uuid(),tableNo:z.number().int().min(1).max(60),
   lines:z.array(z.object({itemId:z.string().max(80),qty:z.number().int().min(1).max(99)})).min(1).max(50)
 });
@@ -86,7 +87,7 @@ api.post('/orders',async(req,res)=>{
   if(!source)return res.sendStatus(403);
   const parsed=input.safeParse(req.body);
   if(!parsed.success)return res.sendStatus(400);
-  const {clientId,tableNo,lines}=parsed.data;
+  const {clientId,tableNo,lines,groupId=null}=parsed.data;
   if((fixed&&tableNo!==fixed)||(parsed.data.source&&parsed.data.source!==source))return res.sendStatus(403);
   const ids=lines.map(l=>l.itemId);
   if(new Set(ids).size!==ids.length)return res.sendStatus(400);
@@ -98,10 +99,13 @@ api.post('/orders',async(req,res)=>{
       const old=await tx.ticket.findUnique({where:{outletId_clientId:{outletId,clientId}}});
       if(old){
         const saved=old.lines as {id:string,qty:number}[];
-        if(old.staffId!==staffId||old.source!==source||old.tableNo!==tableNo||saved.length!==lines.length||
+        if(old.groupId!==groupId||old.staffId!==staffId||old.source!==source||old.tableNo!==tableNo||saved.length!==lines.length||
            saved.some((l,i)=>l.id!==lines[i].itemId||l.qty!==lines[i].qty))throw new Refused(409,'Order ID conflict');
         return {order:old,stations:[] as string[]};
       }
+      // Offline orders must never follow a reassigned table to a different bus.
+      const active=await tx.busGroup.findFirst({where:{outletId,closedAt:null,tables:{has:tableNo}},select:{id:true}});
+      if((active?.id??null)!==groupId)throw new Refused(409,'Table assignment changed');
       await tx.$queryRaw`SELECT i.id FROM "Item" i JOIN "Station" s ON i."stationId"=s.id
         WHERE s."outletId"=${outletId} AND i.id IN (${Prisma.join(ids)}) ORDER BY i.id FOR UPDATE OF i`;
       const items=await tx.item.findMany({where:{active:true,id:{in:ids},station:{outletId}}});
@@ -121,7 +125,7 @@ api.post('/orders',async(req,res)=>{
         await tx.item.update({where:{id:line.id},data:{sold,businessDate:clock.day}});
       }
       const stations=[...new Set(detail.map(d=>d.stationId))];
-      const order=await tx.ticket.create({data:{outletId,staffId,clientId,source,stationId:stations[0],tableNo,lines:detail,totalPaise}});
+      const order=await tx.ticket.create({data:{groupId,outletId,staffId,clientId,source,stationId:stations[0],tableNo,lines:detail,totalPaise}});
       await tx.stationSlip.createMany({data:stations.map(stationId=>({stationId,outletId,ticketId:order.id,
         lines:detail.filter(l=>l.stationId===stationId)}))});
       return {order,stations};
@@ -150,7 +154,11 @@ api.get('/kitchen/tickets',async(req,res)=>{
   if(role!=='KITCHEN')return res.sendStatus(403);
   if(!stationId||req.query.station!==stationId)return res.sendStatus(404);
   const slips=await db.stationSlip.findMany({where:{outletId,stationId,ready:false},
-    include:{ticket:{select:{tableNo:true,source:true}}},orderBy:[{createdAt:'asc'},{id:'asc'}]});
+    include:{ticket:{select:{tableNo:true,source:true,group:{select:{vehicle:true}}}}},orderBy:[{createdAt:'asc'},{id:'asc'}]});
+  // Stable sort preserves arrival order within each priority.
+  if(res.locals.user.station?.name.trim().toLowerCase()==='tandoor'){
+    slips.sort((a,b)=>Number(!!b.ticket.group)-Number(!!a.ticket.group));
+  }
   res.json(slips.map(({ticket,...slip})=>({...slip,...ticket})));
 });
 api.post('/kitchen/tickets/:id/ready',async(req,res)=>{

@@ -19,6 +19,8 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
    await db.ticket.deleteMany({where:{outletId}});
    await db.reversal.deleteMany({where:{outletId}});
    await db.bill.deleteMany({where:{outletId}});
+   await db.busGroup.deleteMany({where:{outletId}});
+   await db.operator.deleteMany({where:{outletId}});
    await db.session.deleteMany({where:{staff:{outletId}}});
    await db.staff.deleteMany({where:{outletId}});
    await db.item.deleteMany({where:{station:{outletId}}});
@@ -217,6 +219,52 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
  }
  assert.equal((await call(board,cb)).status,404);
  for(const auth of [ca,qr,manager,cashier])assert.equal((await call('orders',auth,mixed())).status,409);
+ const groups='outlets/'+a+'/groups';
+ await db.operator.createMany({data:['standard','discount'].map(key=>({outletId:a,key,name:key,route:'Test',payment:'Cash',
+  deal:key==='standard'?'Menu rate':'10% off'}))});
+ const arrival={key:'standard',vehicle:'AB-42',tables:[10],passengers:42,drivers:1,cleaners:1};
+ assert.equal((await call(groups,ca,arrival)).status,403);
+ assert.equal((await call(groups,cb)).status,404);
+ assert.equal((await call(groups,qr)).status,403);
+ assert.equal((await call(groups,manager,{...arrival,tables:[3]})).status,409);
+ const candidates=await Promise.all(['AB-42','XY-42'].map(vehicle=>call(groups,manager,{...arrival,vehicle})));
+ assert.deepEqual(candidates.map(r=>r.status).sort(),[201,409]);
+ const bus=await candidates.find(r=>r.status===201)!.json();
+ const groupId=bus.id;
+ assert.equal((await call(groups+'/'+groupId+'/tables',manager,{tables:[11]})).status,204);
+ assert.equal((await (await call(groups+'/tables',ca)).json()).length,2);
+ assert.equal((await (await call(groups+'/tables',qr)).json()).length,0);
+ await db.item.update({where:{id:target},data:{soldOut:false,dailyLimit:null}});
+ const ordinary=await (await call('orders',ca,{...mixed(),tableNo:9})).json();
+ assert.equal((await call('orders',ca,{...mixed(),tableNo:10})).status,409);
+ const firstBus={...mixed(),groupId,tableNo:10};
+ const g1=await (await call('orders',ca,firstBus)).json();
+ const g2=await (await call('orders',ca,{...mixed(),groupId,tableNo:11})).json();
+ const collect={clientId:randomUUID(),groupId,tableNo:10,payment:'CASH',tickets:[g1.id,g2.id]};
+ assert.equal((await call(bills,cashier,collect)).status,409);
+ for(const [station,auth] of [[a,ka],[otherStation,cook]]){
+   const queue=await (await call('kitchen/tickets?station='+station,auth)).json();
+   const subset=queue.filter((q:any)=>[ordinary.id,g1.id,g2.id].includes(q.ticketId));
+   assert.deepEqual(subset.map((q:any)=>q.tableNo),station===a?[9,10,11]:[10,11,9]);
+   for(const slip of subset.filter((q:any)=>q.tableNo!==9)){
+     assert.equal(slip.group.vehicle,bus.vehicle);
+     assert.equal((await call('kitchen/tickets/'+slip.id+'/ready',auth,{})).status,204);
+   }
+ }
+ for(const id of collect.tickets)assert.equal((await call('orders/'+id+'/status',cashier,{status:'SERVED'})).status,200);
+ assert.equal((await call(bills,cashier,{...collect,groupId:undefined,tickets:[g1.id]})).status,409);
+ assert.equal((await call(bills,cashier,{...collect,payment:'UPI'})).status,409);
+ const receipts=await Promise.all([call(bills,cashier,collect),call(bills,cashier,collect)]);
+ assert.deepEqual(receipts.map(r=>r.status).sort(),[200,201]);
+ const paid=await (await call(bills+'?tableNo=11',cashier)).json();
+ assert.equal(paid.history[0].totalPaise,12000);
+ assert.equal(paid.history[0].group.vehicle,bus.vehicle);
+ assert.equal((await call('orders',ca,firstBus)).status,200);
+ assert.equal((await call('orders',ca,{...firstBus,clientId:randomUUID()})).status,409);
+ const hold=await (await call(groups,manager,{...arrival,key:'discount'})).json();
+ const extra=await (await call('orders',ca,{...mixed(),tableNo:10,groupId:hold.id})).json();
+ await db.ticket.update({where:{id:extra.id},data:{status:'SERVED'}});
+ assert.equal((await call(bills,cashier,{...collect,groupId:hold.id,clientId:randomUUID(),tickets:[extra.id]})).status,409);
  assert.equal((await call('staff/'+a+'k/disable',admin,{})).status,204);
  assert.equal((await call(query,ka)).status,401);
  assert.equal((await call('auth/login','',{id:a+'k',pin:'0345'})).status,401);
@@ -224,7 +272,7 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
  // Table 40 is open seating, 41–60 are AC. Replay must preserve original prices.
  await db.outlet.update({where:{id:a},data:{name:'Murthal'}});
  await db.item.update({where:{id:a},data:{category:'Curry',acPaise:3300}});
- const readRate=async(table:number)=>(await (await call('outlets/'+a+'/menu?tableNo='+table,ca)).json())[0].pricePaise;
+ const readRate=async(table:number)=>(await (await call('outlets/'+a+'/menu?tableNo='+table,ca)).json()).find((row:any)=>row.id===a).pricePaise;
  assert.equal(await readRate(40),2500);
  assert.equal(await readRate(41),4300);
  assert.equal(await readRate(60),4300);
