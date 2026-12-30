@@ -59,7 +59,8 @@ api.post(base+'/:bill/reverse',async(req,res)=>{
   const billId=req.params.bill;
   if(!await db.bill.findFirst({where:{id:billId,outletId}}))return res.sendStatus(404);
   const created=await db.reversal.createMany({data:[{outletId,billId,staffId,reason:reason.data}],skipDuplicates:true});
-  res.sendStatus(created.count?201:409);
+  if(!created.count)return res.sendStatus(409);
+  res.status(201).json({billId});
 });
 
 const hour=3600000;
