@@ -15,6 +15,7 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
  t.after(async()=>{
    server.close();
    const outletId={in:ids};
+   await db.booking.deleteMany({where:{outletId}});
    await db.ticket.deleteMany({where:{outletId}});
    await db.session.deleteMany({where:{staff:{outletId}}});
    await db.staff.deleteMany({where:{outletId}});
@@ -59,6 +60,29 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
  const viewer=await login(a+'VIEWER');
  const cashier=await login(a+'CASHIER');
  const manager=await login(a+'SHIFT_MANAGER');
+ const bp='outlets/'+a+'/bookings';
+ const at=(minutes:number)=>new Date(Date.now()+minutes*60000).toISOString();
+ const booking={clientId:randomUUID(),operator:'Demo',bus:'Test 1',passengers:20,meals:18,eta:at(60)};
+ const list=async(token:string)=>(await (await call(bp,token)).json()).rows;
+ assert.equal((await call(bp,kb)).status,404);
+ assert.equal((await call(bp,ka,booking)).status,403);
+ assert.equal((await call(bp,ca,{...booking,meals:0})).status,400);
+ const retries=await Promise.all([call(bp,ca,booking),call(bp,ca,booking)]);
+ assert.deepEqual(retries.map(r=>r.status).sort(),[200,201]);
+ assert.equal((await call(bp,ca,{...booking,bus:'Changed'})).status,409);
+ const later={...booking,clientId:randomUUID(),eta:at(75)};
+ const late={...booking,clientId:randomUUID(),eta:at(-5)};
+ for(const data of [later,late])assert.equal((await call(bp,manager,data)).status,201);
+ assert.equal((await list(manager)).length,3);
+ assert.deepEqual((await list(ka)).map((r:any)=>r.clientId),[late.clientId,booking.clientId]);
+ const edit=bp+'/'+booking.clientId;
+ assert.equal((await call(edit,manager,{status:'EXPECTED',revision:0,eta:at(90)})).status,204);
+ assert.equal((await call(edit,ca,{status:'ARRIVED',revision:0})).status,409);
+ assert.equal((await call(edit,ca,{status:'ARRIVED',revision:1})).status,204);
+ assert.equal((await call(bp,ca,booking)).status,200);
+ assert.equal((await call(bp+'/'+late.clientId,manager,{status:'CANCELLED',revision:0})).status,204);
+ assert.equal((await list(ka)).length,0);
+ assert.equal((await list(manager)).length,1);
  const roster=await (await call('staff',admin)).json();
  assert.equal(roster.length,6);
  assert.ok(roster.every((s:any)=>s.id.startsWith(a)&&!('pinHash' in s)));

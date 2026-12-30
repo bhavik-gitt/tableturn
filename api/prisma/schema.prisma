@@ -58,6 +58,7 @@ model Staff {
   sessions  Session[]
   orders    Ticket[]
   links TableLink[]
+  bookings Booking[]
 
   @@unique([id, outletId])
 }
@@ -157,4 +158,22 @@ model TableLink {
   staff Staff @relation(fields:[staffId,outletId],references:[id,outletId],onDelete:Cascade)
   expires DateTime
   @@unique([outletId,tableNo])
+}
+
+model Booking {
+  companyId String
+  clientId String
+  outletId String
+  staffId String
+  staff Staff @relation(fields:[staffId,outletId],references:[id,outletId])
+  operator String
+  bus String
+  passengers Int
+  meals Int
+  originalEta DateTime
+  eta DateTime
+  status String @default("EXPECTED")
+  revision Int @default(0)
+  @@id([companyId,clientId])
+  @@index([outletId,status,eta])
 }
