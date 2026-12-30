@@ -7,7 +7,7 @@ import './style.css';
 type User={tableNo?:number,station?:{name:string},id:string,role:'CAPTAIN'|'KITCHEN'|'ADMIN'|'CASHIER'|'SHIFT_MANAGER'|'VIEWER'|'GUEST',outletId:string,outlet:{name:string},stationId:string};
 type Login={token:string,user:User};
 type Item={soldOut?:boolean,dailyLimit?:number|null,sold?:number,startMinute?:number,endMinute?:number,acPaise?:number,portion?:string,category?:string,id:string,name:string,hindi:string,pricePaise:number};
-type Ticket={id:string,createdAt:string,tableNo:number,lines:(Item & {qty:number})[]};
+type Ticket={group?:{vehicle:string},id:string,createdAt:string,tableNo:number,lines:(Item & {qty:number})[]};
 async function request(path:string,token='',data?:unknown) {
   const r=await fetch('/api/v1/'+path,{
     signal:AbortSignal.timeout(15000),method:data?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
@@ -61,6 +61,7 @@ function App(){
  return <main><header><strong>TableTurn</strong><span>{login.user.outlet.name}</span>
  <button onClick={()=>{if(login.user.role==='GUEST')location.hash='';else void request('auth/logout',login.token,{}).catch(()=>{});setLogin(null)}}>Sign out</button></header>
  {login.user.role!=='VIEWER'&&<SoldOut {...login}/>}
+ {["SHIFT_MANAGER","CASHIER"].includes(login.user.role)&&<BusDesk {...login}/>}
  {login.user.role==="CASHIER"&&<Checkout {...login}/>}
  {["ADMIN","SHIFT_MANAGER","VIEWER"].includes(login.user.role)&&<Reports {...login}/>}
  {["ADMIN","CAPTAIN","SHIFT_MANAGER","KITCHEN"].includes(login.user.role)&&<Bookings {...login}/>}
@@ -182,9 +183,12 @@ function OutletControls({user,token}:Login){
  </details>
 }
 function Captain({user,token}:Login){
+ const [seats,setSeats]=useState<{no:number,id:string,vehicle?:string}[]>([]);
+
  const [menu,setMenu]=useState<Item[]>([]);
  const [qty,setQty]=useState<Record<string,number>>({});
  const [table,setTable]=useState(user.tableNo??1);
+ const group=seats.find(s=>s.no===table);
  const label=({CAPTAIN:'Captain',CASHIER:'Counter',GUEST:'Table QR',SHIFT_MANAGER:'Order desk'} as Record<string,string>)[user.role];
  const [note,setNote]=useState('');
  type Order={clientId:string,tableNo:number,lines:{itemId:string,qty:number}[]};
@@ -228,7 +232,7 @@ function Captain({user,token}:Login){
      }
    }catch(error){
      if(active.current&&/409|404/.test(String(error))){
-       setNote('Order not accepted. Check stock or contact staff before removing it.');
+       setNote('Order not accepted. Check the bus assignment and stock or contact staff before removing it.');
        return;
      }
      if(active.current)setNote(String(error).includes('401')?'Sign in again to send waiting orders.':
@@ -245,6 +249,9 @@ function Captain({user,token}:Login){
        const current:Item[]=await request('outlets/'+encodeURIComponent(user.outletId)+'/menu',token);
        if(!active.current)return;
        setMenu(current);
+       const assignments=await request('outlets/'+encodeURIComponent(user.outletId)+'/groups/tables',token);
+       if(!active.current)return;
+       setSeats(assignments);
        setQty(old=>Object.fromEntries(Object.entries(old).filter(([id])=>current.some(i=>i.id===id))));
      }catch{if(active.current&&!navigator.onLine)setNote('Offline · Orders will wait on this device.')}
    }
@@ -264,7 +271,7 @@ function Captain({user,token}:Login){
  },[token,prefix]);
  function send(){
    try{
-     const body={clientId:crypto.randomUUID(),tableNo:table,
+     const body={clientId:crypto.randomUUID(),tableNo:table,groupId:group?.id??null,
        lines:menu.filter(i=>qty[i.id]).map(i=>({itemId:i.id,qty:qty[i.id]}))};
      const keys=readQueue();
      const last=keys.at(-1)?.key;
@@ -294,6 +301,7 @@ function Captain({user,token}:Login){
  <p role="status">{note}</p>
  <fieldset><label>टेबल · Table<select disabled={user.role==='GUEST'} value={table} onChange={e=>setTable(+e.target.value)}>
  {Array.from({length:60},(_,i)=><option key={i} value={i+1}>{i+1} · {i<40?'खुला / Open':'एसी / AC'}</option>)}</select></label>
+ {group&&<p className="warn">बस · Bus group {group.vehicle}</p>}
  {menu.map(i=>{const n=qty[i.id]||0;
  const change=(delta:number)=>{setQty({...qty,[i.id]:n+delta});setNote('')};
  return <article key={i.id}><div><b>{i.hindi}</b><small>{i.name} {i.portion==='Half'?'आधा / Half':i.portion==='Full'?'पूरा / Full':''} · ₹{price(i)/100}</small></div>
@@ -335,7 +343,7 @@ function Kitchen({user,token}:Login){
  {breads.size>0&&<section><strong>कुल · Bread totals</strong>{[...breads].map(([name,count])=><h2 key={name}>{count} × {name}</h2>)}</section>}
  <p className={live?'':'warn'}>{live?'लाइव · Live':'Offline – updates pending'}</p>
  {live&&!tickets.length&&<p>कोई ऑर्डर नहीं · No tickets yet</p>}
- {tickets.map(t=><section key={t.id}><b>टेबल {t.tableNo} · {new Date(t.createdAt).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata'})}</b>
+ {tickets.map(t=><section key={t.id}><b>{t.group&&<span className="warn">बस · {t.group.vehicle} </span>} टेबल {t.tableNo} · {new Date(t.createdAt).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata'})}</b>
  {t.lines.map(i=><h2 key={i.id}>{i.qty} × {i.hindi} {i.portion==='Half'?'आधा':i.portion==='Full'?'पूरा':''} <small>{i.name}</small></h2>)}
  <button disabled={!live} onClick={async()=>{
    try{await request('kitchen/tickets/'+encodeURIComponent(t.id)+'/ready',token,{});
@@ -460,8 +468,8 @@ function Bookings({user,token}:Login){
 
 const money=(paise:number)=>'₹'+(paise/100).toFixed(2);
 const ist=(iso:string)=>new Date(iso).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'});
-type Round={id:string,lines:(Item & {qty:number})[],totalPaise:number,status:string};
-type Receipt={id:string,createdAt:string,payment:string,totalPaise:number,snapshot:Round[],reversal?:{reason:string,createdAt:string}};
+type Round={tableNo?:number,id:string,lines:(Item & {qty:number})[],totalPaise:number,status:string};
+type Receipt={group?:Bus,id:string,createdAt:string,payment:string,totalPaise:number,snapshot:Round[],reversal?:{reason:string,createdAt:string}};
 function Lines({round}: {round:Round}){
  return <>{round.lines.map((line,i)=><p key={i}>{line.qty} × {line.name} {line.portion} · {money(line.pricePaise*line.qty)}</p>)}</>
 }
@@ -507,7 +515,7 @@ function Checkout({user,token}:Login){
  <h3>Recent bills · Table {table}</h3>
  {data.history.map(b=><section key={b.id} style={{overflowWrap:'anywhere'}}>
  <b>{b.payment} · {money(b.totalPaise)}</b><small>{ist(b.createdAt)} IST · {b.id}</small>
- {b.snapshot.map(r=><Lines key={r.id} round={r}/>)}
+ {b.group?<BusCopy outlet={user.outlet.name} bill={b} group={b.group}/>:b.snapshot.map(r=><Lines key={r.id} round={r}/>)}
  {b.reversal?<p className="warn">Reversed · {ist(b.reversal.createdAt)} IST · {b.reversal.reason}</p>:
  <details><summary>Reverse bill</summary><form onSubmit={e=>{
    e.preventDefault();const reason=String(new FormData(e.currentTarget).get('reason')).trim();
@@ -519,7 +527,7 @@ function Checkout({user,token}:Login){
 }
 type Summary={gross:number,reversed:number,net:number,payments:Record<string,number>};
 type Report={date:string,shift:string,totals:Summary,outlets:(Summary & {name:string,id:string})[],
- entries:{id:string,outletId:string,createdAt:string,tableNo:number,payment:string,kind:string,totalPaise:number,reason?:string}[]};
+ entries:{group?:{vehicle:string},id:string,outletId:string,createdAt:string,tableNo:number,payment:string,kind:string,totalPaise:number,reason?:string}[]};
 function Totals({name,s}:{name:string,s:Summary}){
  return <section><b>{name} · Net {money(s.net)}</b>
  <p>Sales {money(s.gross)} · Reversals {money(s.reversed)}</p>
@@ -552,7 +560,98 @@ function Reports({user,token}:Login){
  <h3>Bill entries · {report.entries.length}</h3>
  {report.entries.map(e=><section style={{overflowWrap:'anywhere'}} key={e.id+e.kind}>
  <b>{e.kind} · {money(e.totalPaise)} · {e.payment}</b>
- <p>{report.outlets.find(o=>o.id===e.outletId)?.name} · Table {e.tableNo}</p>
+ <p>{report.outlets.find(o=>o.id===e.outletId)?.name} · {e.group?'Bus '+e.group.vehicle:'Table '+e.tableNo}</p>
  <small>{ist(e.createdAt)} IST · {e.id}</small>{e.reason&&<p>{e.reason}</p>}</section>)}</>}
  </details>
+}
+
+type Bus={id:string,operator:string,vehicle:string,passengers:number,drivers:number,cleaners:number,
+ deal:string,terms:string,tables:number[],minutes:number,standard:boolean,tickets:Round[]};
+type Operator={name:string,key:string,deal:string,payment:string};
+function BusDesk({user,token}:Login){
+ const manager=user.role==='SHIFT_MANAGER';
+ const path='outlets/'+encodeURIComponent(user.outletId)+'/groups';
+ const [rows,setRows]=useState<Bus[]>([]);
+ const [operators,setOperators]=useState<Operator[]>([]);
+ const [stale,setStale]=useState(true);
+ const [busy,setBusy]=useState(false);
+ const [message,setMessage]=useState('');
+ const seq=useRef(0);
+ async function refresh(){
+   const n=++seq.current;
+   try{
+     const result=await request(path,token);
+     if(seq.current===n){setRows(result.rows);setOperators(result.operators);setStale(false)}
+   }catch{if(seq.current===n)setStale(true)}
+ }
+ useEffect(()=>{
+   void refresh();const interval=setInterval(refresh,5000);
+   return ()=>{seq.current++;clearInterval(interval)};
+ },[path,token]);
+ async function act(url:string,data:unknown,success:string,form?:HTMLFormElement){
+   setBusy(true);setMessage('');
+   try{await request(url,token,data);form?.reset();setMessage(success)}
+   catch{setMessage('Could not confirm. Check active buses, open orders and table numbers before retrying.')}
+   await refresh();setBusy(false);
+ }
+ const parse=(value:FormDataEntryValue|null)=>String(value).trim().split(/[,\s]+/).map(Number);
+ const disabled=stale||busy;
+ return <details><summary>Bus groups · {rows.length} active {rows.some(g=>g.minutes>=20)?'· 20 min warning':''}</summary>
+ {stale&&<p className="warn">Bus updates pending · Check connection</p>}
+ <button onClick={()=>void refresh()}>Refresh buses</button>
+ <p role="status">{message}</p>
+ {manager&&(operators.length?<details><summary>Open a bus group</summary>
+ <form onSubmit={e=>{
+   e.preventDefault();const f=new FormData(e.currentTarget);
+   void act(path,{key:f.get('operator'),vehicle:f.get('vehicle'),passengers:Number(f.get('pax')),
+    drivers:Number(f.get('drivers')),cleaners:Number(f.get('cleaners')),tables:parse(f.get('tables'))},'Bus group opened.',e.currentTarget);
+ }}>
+ <label>Bus operator<select name="operator" required defaultValue=""><option value="">Choose operator</option>
+ {operators.map(o=><option key={o.key} value={o.key}>{o.name} · {o.deal} · {o.payment}</option>)}</select></label>
+ <p className="warn">Only cash groups on the standard menu rate can be billed here. Other deals stay on hold.</p>
+ <label>Vehicle number<input name="vehicle" required maxLength={32}/></label>
+ <label>Passenger count<input name="pax" type="number" min="1" max="9999" required/></label>
+ <label>Drivers<input name="drivers" type="number" min="0" max="9999" required/></label>
+ <label>Cleaners<input name="cleaners" type="number" min="0" max="9999" required/></label>
+ <label>Table numbers, separated by commas<input name="tables" placeholder="12, 13, 14" required/></label>
+ <button disabled={disabled}>Open group</button></form></details>:<p>Import operators before opening a bus group.</p>)}
+ {rows.map(g=><section key={g.id}>
+ <strong>{g.vehicle} · {g.operator}</strong>
+ <p className={g.minutes>=20?'warn':''}>{g.minutes} min since arrival {g.minutes>=20?'· Check departure':''}</p>
+ <p>{g.passengers} passengers · {g.drivers} drivers · {g.cleaners} cleaners</p>
+ <b>Tables {g.tables.join(', ')}</b><p>{g.deal} · {g.terms}</p>
+ {!g.standard&&<p className="warn">Billing on hold · Confirm deal and settlement rules</p>}
+ {manager&&<><form onSubmit={e=>{
+   e.preventDefault();void act(path+'/'+g.id+'/tables',{tables:parse(new FormData(e.currentTarget).get('extra'))},'Tables added.',e.currentTarget);
+ }}><label>Additional tables<input name="extra" required/></label><button disabled={disabled}>Add tables</button></form>
+ {!g.tickets.length&&<button disabled={disabled} onClick={()=>{
+    if(confirm('Release all tables for '+g.vehicle+'?'))void act(path+'/'+g.id+'/tables',{cancelEmpty:true},'Empty group cancelled.');
+ }}>Cancel empty group</button>}</>}
+ {g.tickets.map(r=><section key={r.id}><b>Table {r.tableNo} · {r.status}</b><Lines round={r}/>
+ {r.status==='READY'&&<button disabled={disabled} onClick={()=>void act('orders/'+r.id+'/status',{status:'SERVED'},'Round served.')}>Mark served</button>}
+ </section>)}
+ {!manager&&g.standard&&g.tickets.length>0&&<button disabled={disabled||g.tickets.some(r=>r.status!=='SERVED')} onClick={()=>{
+   if(confirm('Confirm cash collected for '+g.vehicle+' and issue one bill?'))void act('outlets/'+encodeURIComponent(user.outletId)+'/bills',
+    {groupId:g.id,tableNo:g.tables[0],payment:'CASH',clientId:crypto.randomUUID(),tickets:g.tickets.map(t=>t.id)},
+    'Bill issued. Load table '+g.tables[0]+' in Table checkout to print both copies.');
+ }}>Record cash · {money(g.tickets.reduce((n,t)=>n+t.totalPaise,0))}</button>}
+ </section>)}</details>
+}
+function BusCopy({outlet,bill,group:g}:{outlet:string,bill:Receipt,group:Bus}){
+ return <><b>Bus {g.vehicle} · {g.operator}</b>
+ {bill.snapshot.map(r=><div key={r.id}>Table {r.tableNo}<Lines round={r}/></div>)}
+ {!bill.reversal&&<button onClick={e=>{
+   const target=e.currentTarget.nextElementSibling!.cloneNode(true) as HTMLElement;
+   target.classList.add('printing');document.body.append(target);
+   try{window.print()}finally{target.remove()}
+ }}>Print both copies</button>}
+ <div className="copies">
+ <style>{'.copies{display:none}@media print{body:has(.printing)>:not(.printing){display:none!important}.printing{display:block!important;background:white;color:black}.printing div+div{break-before:page}}'}</style>
+ {['Conductor','Outlet'].map(label=><div key={label}><h2>{outlet} · {label} copy</h2>
+ <p>{ist(bill.createdAt)} IST · {bill.id}</p>
+ <p>{g.operator} · {g.vehicle} · {g.passengers} passengers</p>
+ <p>{g.drivers} drivers · {g.cleaners} cleaners · {g.deal} · No complimentary meals</p>
+ {bill.snapshot.map(r=><section key={r.id}>Table {r.tableNo}<Lines round={r}/></section>)}
+ <b>Total · {money(bill.totalPaise)} · {bill.payment}</b>
+ <p>Conductor signature ____________________</p></div>)}</div></>
 }
