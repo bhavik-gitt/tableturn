@@ -180,3 +180,60 @@ api.get('/outlets/:id/sold-out',async(req,res)=>{
   res.json(items.filter(i=>i.soldOut||(i.dailyLimit!==null&&(i.businessDate===day?i.sold:0)>=i.dailyLimit))
     .map(({id,name,hindi,portion})=>({id,name,hindi,portion})));
 });
+
+// CR-01 is a kitchen forecast. Arrival never bills or changes station queues.
+const bookings='/outlets/:id/bookings';
+const bookingInput=z.object({
+  clientId:z.string().uuid(),operator:z.string().trim().min(1).max(100),
+  bus:z.string().trim().min(1).max(32),passengers:z.number().int().positive().max(9999),
+  meals:z.number().int().positive().max(9999),eta:z.iso.datetime()
+}).strict();
+const access=(role:string)=>manages(role)||role==='CAPTAIN';
+const visible={clientId:true,bus:true,operator:true,passengers:true,meals:true,eta:true,status:true,revision:true};
+api.get(bookings,async(req,res)=>{
+  const {role,outletId}=res.locals.user;
+  if(req.params.id!==outletId)return res.sendStatus(404);
+  if(!access(role)&&role!=='KITCHEN')return res.sendStatus(403);
+  const now=Date.now();
+  const rows=await db.booking.findMany({
+    where:{outletId,status:'EXPECTED',...(role==='KITCHEN'?{eta:{lte:new Date(now+3600000)}}:{})},
+    select:visible,orderBy:[{eta:'asc'},{clientId:'asc'}]
+  });
+  res.json({now,rows});
+});
+api.post(bookings,async(req,res)=>{
+  const {role,outletId,id,outlet}=res.locals.user;
+  if(req.params.id!==outletId)return res.sendStatus(404);
+  if(!access(role))return res.sendStatus(403);
+  const parsed=bookingInput.safeParse(req.body);
+  if(!parsed.success)return res.sendStatus(400);
+  // Accept late offline submissions and show them as overdue.
+  const {clientId,operator,bus,passengers,meals,eta}=parsed.data;
+  const companyId=outlet.companyId;
+  const data={companyId,outletId,staffId:id,clientId,operator,bus,passengers,meals,eta,originalEta:eta};
+  try{const created=await db.booking.create({data,select:visible});return res.status(201).json(created)}
+  catch(error){
+    if(!(error instanceof Prisma.PrismaClientKnownRequestError&&error.code==='P2002'))throw error;
+    const old=await db.booking.findUniqueOrThrow({where:{companyId_clientId:{companyId,clientId}}});
+    if(old.outletId!==outletId||old.staffId!==id||old.operator!==operator||old.bus!==bus||
+       old.passengers!==passengers||old.meals!==meals||old.originalEta.getTime()!==Date.parse(eta))
+      return res.sendStatus(409);
+    return res.json({clientId,status:old.status});
+  }
+});
+api.post(bookings+'/:clientId',async(req,res)=>{
+  const {role,outletId}=res.locals.user;
+  if(req.params.id!==outletId)return res.sendStatus(404);
+  if(!access(role))return res.sendStatus(403);
+  const change=z.object({revision:z.number().int().nonnegative(),status:z.enum(['ARRIVED','CANCELLED','EXPECTED']),
+    eta:z.iso.datetime().optional()}).strict().safeParse(req.body);
+  if(!change.success)return res.sendStatus(400);
+  const {status,eta,revision}=change.data;
+  if((status==='EXPECTED')!==!!eta||(eta&&Date.parse(eta)<=Date.now()))return res.sendStatus(400);
+  if(typeof req.params.clientId!=="string")return res.sendStatus(400);
+  const key={outletId,clientId:req.params.clientId};
+  const result=await db.booking.updateMany({where:{...key,status:'EXPECTED',revision},
+    data:{status,eta,revision:{increment:1}}});
+  if(result.count)return res.sendStatus(204);
+  res.sendStatus(await db.booking.count({where:key})?409:404);
+});
