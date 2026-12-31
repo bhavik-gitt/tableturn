@@ -266,6 +266,37 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
  const extra=await (await call('orders',ca,{...mixed(),tableNo:10,groupId:hold.id})).json();
  await db.ticket.update({where:{id:extra.id},data:{status:'SERVED'}});
  assert.equal((await call(bills,cashier,{...collect,groupId:hold.id,clientId:randomUUID(),tickets:[extra.id]})).status,409);
+ // The monthly quote uses served snapshots across tables, never a client-supplied sum.
+ await db.operator.create({data:{outletId:a,key:'monthly',name:'Test',route:'Test',
+  deal:'Rs 180 thali per pax, driver+cleaner free',payment:'Monthly'}});
+ const monthly=await (await call(groups,manager,{...arrival,vehicle:'TEST42',key:'monthly',tables:[33,34]})).json();
+ const thali=randomUUID(),lassi=randomUUID(),driver=randomUUID(),cleaner=randomUUID();
+ await db.item.createMany({data:[
+  {stationId:a,id:thali,name:'Dhaba Thali',category:'Thali',pricePaise:28000,hindi:'थाली'},
+  {stationId:a,id:driver,name:'Driver Thali',category:'Thali',pricePaise:28000,hindi:'थाली'},
+  {stationId:a,id:cleaner,name:'Cleaner Thali',category:'Thali',pricePaise:28000,hindi:'थाली'},
+  {stationId:a,id:lassi,name:'Sweet Lassi',category:'Drinks',pricePaise:8000,hindi:'लस्सी'}
+ ]});
+ const idsForQuote:string[]=[];
+ for(const tableNo of monthly.tables){
+   const response=await call('orders',ca,{tableNo,clientId:randomUUID(),groupId:monthly.id,
+    lines:[{itemId:thali,qty:21},{itemId:lassi,qty:2},{itemId:tableNo===33?driver:cleaner,qty:1}]});
+   assert.equal(response.status,201);
+   idsForQuote.push((await response.json()).id);
+ }
+ const quote=async()=> (await (await call(groups,cashier)).json()).rows.find((g:any)=>g.id===monthly.id).preview;
+ assert.match((await quote()).hold,/Serve/);
+ await db.ticket.updateMany({where:{id:{in:idsForQuote}},data:{status:'SERVED'}});
+ await db.item.update({where:{id:lassi},data:{pricePaise:9000}});
+ const estimate=await quote();
+ assert.deepEqual([estimate.drivers,estimate.cleaners],[1,1]);
+ assert.equal(estimate.mealsPaise,756000);
+ assert.equal(estimate.extrasPaise,32000);
+ assert.equal(estimate.totalPaise,788000);
+ assert.equal((await call(bills,cashier,{groupId:monthly.id,clientId:randomUUID(),tableNo:33,
+   tickets:idsForQuote,payment:'CASH'})).status,409);
+ await db.ticket.update({where:{id:idsForQuote[0]},data:{status:'CANCELLED'}});
+ assert.match((await quote()).hold,/quantities/);
  const reqOrder={...mixed(),tableNo:25};
  const original=await (await call('orders',ca,reqOrder)).json();
  const url='orders/'+original.id+'/cancel';

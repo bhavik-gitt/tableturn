@@ -572,7 +572,7 @@ function Reports({user,token}:Login){
  </details>
 }
 
-type Bus={id:string,operator:string,vehicle:string,passengers:number,drivers:number,cleaners:number,
+type Bus={preview?:{hold:string}|{drivers:number,cleaners:number,mealsPaise:number,extrasPaise:number,totalPaise:number,extras:{name:string,qty:number,pricePaise:number}[]},id:string,operator:string,vehicle:string,passengers:number,drivers:number,cleaners:number,
  deal:string,terms:string,tables:number[],minutes:number,standard:boolean,tickets:Round[]};
 type Operator={name:string,key:string,deal:string,payment:string};
 function BusDesk({user,token}:Login){
@@ -628,6 +628,17 @@ function BusDesk({user,token}:Login){
  <p>{g.passengers} passengers · {g.drivers} drivers · {g.cleaners} cleaners</p>
  <b>Tables {g.tables.join(', ')}</b><p>{g.deal} · {g.terms}</p>
  {!g.standard&&<p className="warn">Billing on hold · Confirm deal and settlement rules</p>}
+ {g.preview&&!stale&&('hold' in g.preview?<p>{g.preview.hold}</p>:
+ <section aria-label="Monthly deal preview">
+ <strong>Monthly estimate · No payment recorded</strong>
+ <p>{g.passengers} × Dhaba Thali at ₹180 · {money(g.preview.mealsPaise)}</p>
+ <p>Driver meals × {g.preview.drivers} · ₹0</p>
+ <p>Cleaner meals × {g.preview.cleaners} · ₹0</p>
+ <b>Extras at menu rates · {money(g.preview.extrasPaise)}</b>
+ {g.preview.extras.map((line,i)=><p key={i}>{line.qty} × {line.name} at {money(line.pricePaise)}</p>)}
+ <strong>Including all extras · {money(g.preview.totalPaise)}</strong>
+ <p>Passenger payments are not deducted. Confirm who pays for extras before settlement.</p>
+ </section>)}
  {manager&&<><form onSubmit={e=>{
    e.preventDefault();void act(path+'/'+g.id+'/tables',{tables:parse(new FormData(e.currentTarget).get('extra'))},'Tables added.',e.currentTarget);
  }}><label>Additional tables<input name="extra" required/></label><button disabled={disabled}>Add tables</button></form>
