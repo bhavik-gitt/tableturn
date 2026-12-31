@@ -1,3 +1,4 @@
+import type {Prisma} from '@prisma/client';
 import express from 'express';
 import {createHash} from 'node:crypto';
 import {Queue,Worker} from 'bullmq';
@@ -75,7 +76,8 @@ function duplicates(keys:string[]){
   return duplicates;
 }
 type Report={sheet:string,row:number,active?:boolean,reference:string,status:string,reason:string};
-export async function analyse(bytes:Buffer,outletId:string,apply:boolean){
+export async function analyse(bytes:Buffer,outletId:string,apply:boolean,tx?:Prisma.TransactionClient){
+  const client=tx??db;
   const workbook=normalizeWorkbook(bytes);
   const sheet=async(name:string,headers:string)=>{
     const rows=await readExcel(workbook,{sheet:name});
@@ -84,7 +86,7 @@ export async function analyse(bytes:Buffer,outletId:string,apply:boolean){
   };
   const menu=await sheet('MENU','CODE|ITEM|CATEGORY|RATE_OPEN|RATE_AC|BHATTI/STATION|REMARK|CHALU');
   const operators=await sheet('BUS_OPERATORS','OPERATOR|ROUTE|DEAL|PHONE|PAYMENT');
-  const stations=await db.station.findMany({where:{outletId}});
+  const stations=await client.station.findMany({where:{outletId}});
   const codes=duplicates(menu.map(r=>norm(r[0])));
   const dishes=duplicates(menu.map(r=>norm(r[1])));
   const report:Report[]=[];
@@ -112,7 +114,7 @@ export async function analyse(bytes:Buffer,outletId:string,apply:boolean){
     if(!apply||issues.length||pricePaise===null||acPaise===null)continue;
     const id='menu-'+createHash('sha256').update(JSON.stringify([outletId,norm(code)])).digest('hex');
     const data={name,hindi,portion,category,sourceCode:code,pricePaise,acPaise,mrpPaise,active,stationId:matches[0].id};
-    writes.push(db.item.upsert({where:{id},create:{id,...data},update:data}));
+    writes.push(client.item.upsert({where:{id},create:{id,...data},update:data}));
   }
   const seen=new Map<string,number>();
   for(const [index,row] of operators.entries()){
@@ -127,35 +129,66 @@ export async function analyse(bytes:Buffer,outletId:string,apply:boolean){
     if(status!==ready)continue;
     seen.set(key,index+2);
     const data={name,route,deal,payment:payment||''};
-    if(apply)writes.push(db.operator.upsert({where:{outletId_key:{outletId,key}},create:{outletId,key,...data},update:data}));
+    if(apply)writes.push(client.operator.upsert({where:{outletId_key:{outletId,key}},create:{outletId,key,...data},update:data}));
   }
-  if(writes.length)await db.$transaction(writes);
+  if(tx)await Promise.all(writes);
+  else if(writes.length)await db.$transaction(writes);
   return report;
 }
 
-// Redis holds only opaque job IDs. Drop the workbook when processing ends.
+// PostgreSQL owns the backlog. Redis carries only the next opaque ID so a
+// newer workbook cannot overtake an older one during a Redis restart.
 const queueName='tableturn-menu';
 let queue:Queue|undefined;
+let scheduling=false;
+async function scheduleNext(){
+  if(!queue||scheduling)return;
+  scheduling=true;
+  try{
+    const row=await db.menuImport.findFirst({
+      where:{state:'queued',workbook:{not:null}},
+      orderBy:[{createdAt:'asc'},{id:'asc'}],select:{id:true}
+    });
+    if(!row)return;
+    const id=row.id;
+    // BullMQ coalesces duplicate submissions using this stable job ID.
+    if(!await queue.getJob(id)){
+      await queue.add('menu',{id},{jobId:id,removeOnComplete:true,removeOnFail:true});
+    }
+  }catch{
+    console.error('Menu scheduling delayed. Will retry from PostgreSQL.');
+  }finally{
+    scheduling=false;
+  }
+}
 export function startImports(url:string){
   if(queue)return queue;
   const connection={url,enableOfflineQueue:false,maxRetriesPerRequest:1};
   queue=new Queue(queueName,{connection});
   queue.on('error',()=>console.error('Menu queue unavailable'));
   const worker=new Worker(queueName,async job=>{
-    const id=job.data.id;
-    const row=await db.menuImport.findUniqueOrThrow({where:{id}});
-    if(!row.workbook||row.state!=='queued')return;
+    const id:string=job.data.id;
     try{
-      const admin=await db.staff.findFirst({where:{id:row.staffId,outletId:row.outletId,active:true,role:'ADMIN'}});
-      if(!admin)throw Error('Staff access changed');
-      const report=await analyse(Buffer.from(row.workbook),row.outletId,row.apply);
-      await db.menuImport.update({where:{id},data:{report,state:'completed',workbook:null}});
+      await db.$transaction(async tx=>{
+        // A Redis reset may cause a second worker to receive the same job.
+        await tx.$queryRaw`SELECT id FROM "MenuImport" WHERE id=${id} FOR UPDATE`;
+        const row=await tx.menuImport.findUnique({where:{id}});
+        if(!row?.workbook||row.state!=='queued')return;
+        const admin=await tx.staff.findFirst({where:{id:row.staffId,outletId:row.outletId,active:true,role:'ADMIN'}});
+        if(!admin)throw Error('Staff access changed');
+        const report=await analyse(Buffer.from(row.workbook),row.outletId,row.apply,tx);
+        await tx.menuImport.update({where:{id},data:{report,state:'completed',workbook:null}});
+      },{timeout:30000});
     }catch{
-      await db.menuImport.update({where:{id},data:{state:'failed',workbook:null}});
+      await db.menuImport.updateMany({where:{id,state:'queued'},data:{state:'failed',workbook:null}});
       throw Error('Workbook could not be processed');
     }
   },{connection:{url,maxRetriesPerRequest:null},concurrency:1});
   worker.on('error',()=>console.error('Menu worker unavailable'));
+  worker.on('completed',scheduleNext);
+  worker.on('failed',scheduleNext);
+  void scheduleNext();
+  setInterval(scheduleNext,10000).unref();
   return queue;
 }
 
@@ -180,13 +213,8 @@ api.post('/imports/menu',express.raw({type:['application/octet-stream','applicat
   ]);
   if(!ready)return res.sendStatus(503);
   const {id}=await db.menuImport.create({data:{outletId,staffId,apply:req.query.apply==='true',workbook:new Uint8Array(req.body)}});
-  try{
-    await q.add('menu',{id},{jobId:id,removeOnComplete:100,removeOnFail:100});
-    res.status(202).json({id});
-  }catch{
-    await db.menuImport.updateMany({where:{id,state:'queued'},data:{state:'failed',workbook:null}});
-    res.sendStatus(503);
-  }
+  void scheduleNext();
+  res.status(202).json({id});
 });
 api.get('/imports/menu/:id',async(req,res)=>{
   const job=await db.menuImport.findFirst({where:{id:req.params.id,outletId:res.locals.user.outletId},
