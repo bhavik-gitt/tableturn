@@ -14,6 +14,38 @@ const arrival=z.object({key:z.string().min(1),vehicle:z.string().trim().toUpperC
   .transform(s=>s.replace(/[- ]/g,'')).refine(s=>s.length>=2),
   passengers:count.min(1),drivers:count,cleaners:count,tables:seats}).strict();
 const standard=(g:{deal:string,terms:string})=>/^menu rate$/i.test(g.deal.trim())&&/^cash$/i.test(g.terms.trim());
+// A quote never creates a payment or changes the original order lines.
+const quoteLine=z.object({name:z.string(),category:z.string(),qty:z.number().int().positive(),
+  pricePaise:z.number().int().nonnegative()});
+function monthlyPreview(g:{deal:string,terms:string,passengers:number,drivers:number,cleaners:number,
+  tickets:{status:string,lines:unknown}[]}){
+  if(!/^rs 180 thali per pax, driver\+cleaner free$/i.test(g.deal.trim())||
+     !/^monthly$/i.test(g.terms.trim())||!g.tickets.length)return null;
+  if(g.tickets.some(t=>t.status!=='SERVED'))return {hold:'Serve every round to preview the deal.'};
+  let meals=0,drivers=0,cleaners=0,extrasPaise=0;
+  const extras=[];
+  for(const ticket of g.tickets){
+    const parsed=z.array(quoteLine).safeParse(ticket.lines);
+    if(!parsed.success)return {hold:'Check incomplete order lines.'};
+    for(const line of parsed.data){
+      const name=line.name.trim().toLowerCase();
+      if(line.category.trim().toLowerCase()==='thali'||/thali|थाली/.test(name)){
+        if(name==='dhaba thali')meals+=line.qty;
+        else if(name==='driver thali')drivers+=line.qty;
+        else if(name==='cleaner thali')cleaners+=line.qty;
+        else return {hold:'Confirm which thalis qualify.'};
+      }else{
+        extras.push(line);
+        extrasPaise+=line.pricePaise*line.qty;
+      }
+    }
+  }
+  if(meals!==g.passengers||drivers>g.drivers||cleaners>g.cleaners)
+    return {hold:'Check passenger and crew quantities before pricing.'};
+  const mealsPaise=18000*meals;
+  if(!Number.isSafeInteger(mealsPaise+extrasPaise))return {hold:'Check the order total.'};
+  return {drivers,cleaners,mealsPaise,extrasPaise,extras,totalPaise:mealsPaise+extrasPaise};
+}
 api.use(groups,(req,res,next)=>{
   if(req.params.id!==res.locals.user.outletId)return res.sendStatus(404);
   next();
@@ -33,7 +65,7 @@ api.get(groups,async(_req,res)=>{
   const rows=await db.busGroup.findMany({where:{outletId,closedAt:null},orderBy:{arrivedAt:'asc'},
     include:{tickets:{where:{status:{not:'CANCELLED'}},select:{id:true,tableNo:true,status:true,totalPaise:true,lines:true}}}});
   const now=Date.now();
-  res.json({operators,rows:rows.map(g=>({...g,standard:standard(g),minutes:Math.floor((now-g.arrivedAt.getTime())/60000)}))});
+  res.json({operators,rows:rows.map(g=>({...g,preview:monthlyPreview(g),standard:standard(g),minutes:Math.floor((now-g.arrivedAt.getTime())/60000)}))});
 });
 async function free(tx:Prisma.TransactionClient,outletId:string,tables:number[]){
   for(const t of tables)await lockTable(tx,outletId,t);
