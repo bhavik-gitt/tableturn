@@ -1,20 +1,25 @@
-# First slice review • 27 December
+# TableTurn review checklist
 
-This branch covers staff login, an isolated outlet, a captain's table order and one kitchen station. The API calculates prices using synthetic menu records. The kitchen re-reads its queue after reconnecting. A repeat submission with the same outlet and client ID returns the existing ticket, while different quantities on a reused ID cause a conflict.
+Use the [local walkthrough](README.md) for the full set of demo roles. Keep test orders synthetic. The hosted Captain and Tandoor accounts cover a smaller demonstration.
 
-## Checks run in an isolated development environment
+## Acceptance checks
 
-- Node 22, clean npm install, Prisma generation and migration, API tests and production build passed.
-- PostgreSQL and Redis probes passed. GitHub Actions targets PostgreSQL 16. The local test used an embedded PostgreSQL 19 build.
-- Two synthetic tenants tested. Cross-company menu and order access returned 404. The kitchen role could not create orders and the captain could not read kitchen tickets.
-- Two simultaneous submissions produced one ticket. Changing the client-sent total did not change the calculated total.
-- Two local browser sessions received one ticket in under 0.2 seconds. A kitchen disconnect and reconnect restored a missed ticket. A pending captain order survived a page reload and manual retry.
-- Windows, hosted deployment, real devices, live load and client acceptance remain unverified. These checks do not certify Week 3 completion.
+| Scenario | What to verify |
+| --- | --- |
+| Company boundaries | A staff account requesting another company's outlet receives 404. A viewer cannot manage staff. |
+| Offline ordering | Open the captain menu before disconnecting. Place three rounds across two tables. Reconnect and verify each reaches the correct station once, in sequence. Keep the browser data until all pending rounds are confirmed. |
+| Bus billing | Review the monthly estimate for 42 passenger thalis at ₹180 and four sample lassis at ₹80. With all extras included the estimate is ₹7,880. Check the driver and cleaner lines separately. Final settlement remains on hold. |
+| MRP | Check the same MRP item at an open table and an AC table. Reject rates above the printed MRP. |
+| Kitchen completion | Try billing a four-station order before all stations are ready. After service, issue one bill and check that retries do not create a second bill. |
+| Tandoor | Compare each bread count with open slips before and after marking one ready. Only Tandoor gives bus tickets priority. Other stations retain arrival order. |
+| Reversals | Reverse a test bill with a reason. Check the original entry and reversal in their respective completed reporting periods. |
+| Imports | With an authorised workbook in an isolated environment, compare two runs. The client format has 68 menu rows and 7 operator rows. Check each review reason before using prices or station mappings. |
+| Client walkthrough | Record the client’s own result separately. Internal checks cannot establish acceptance. |
 
-## Staging
+## Release boundaries
 
-Review render.yaml before deployment. Use an isolated staging database. The service runs migrations and exposes /api/v1/health. The local demo seed deliberately refuses production. Provision test users separately via a trusted development environment with the staging database selected and share credentials privately. Never publish PINs. Confirm hosting costs and database availability before provisioning.
+Staff enter pre-bookings manually. Check the next 60 minutes on the kitchen screen and the offline warning when disconnected. Automatic WhatsApp integration is excluded. R25 covers completed shifts and days. The R26 live owner dashboard is deferred in full.
 
-## Next decisions
+## Evidence to capture
 
-Obtain the client's written go-ahead beyond the first slice. Confirm whether table QR is required since the brief and endpoint list differ. Keep assumptions 06–12 pending. After approval, test real menu import and repeatability, price and MRP rules, additional order channels, durable offline replay, station routing, concurrency protection and CR-01 separately.
+Record the tested commit, device, role, expected result and actual result. Verify the two-second target on the intended network and tablet. Local timings alone do not establish hosted performance. Keep login PINs and client information out of recordings, public reports and screenshots.
