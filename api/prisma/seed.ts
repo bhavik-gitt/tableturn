@@ -12,6 +12,10 @@ if (staging) {
       TT_CAPTAIN_PIN === TT_KITCHEN_PIN) throw Error('Expected two distinct four-digit demo PINs');
 } else if (RENDER || NODE_ENV === 'production') {
   throw Error('Local demo only');
+} else {
+  const local=new URL(process.env.DATABASE_URL!);
+  if(!['localhost','127.0.0.1','[::1]'].includes(local.hostname)||local.searchParams.has('host'))
+    throw Error('Reviewer setup requires a local database');
 }
 const pin = () => String(randomInt(1000,10000));
 for (const key of staging ? ['demo'] : ['demo','other']) {
@@ -31,5 +35,49 @@ for (const key of staging ? ['demo'] : ['demo','other']) {
     ]});
   });
   if(!staging && key==='demo') console.log('Save locally. PINs shown once. demo-captain',captain,'demo-kitchen',kitchen);
+}
+
+// Extend only the synthetic outlet. Reruns preserve PINs, disabled users,
+// existing orders and any stock changes made during a walkthrough.
+if(!staging){
+  const outletId='demo';
+  const outlet=await db.outlet.findUniqueOrThrow({where:{id:outletId}});
+  if(outlet.companyId!=='demo'||outlet.name!=='Demo Dhaba')throw Error('Unexpected demo outlet');
+  const roles=[
+    ['demo-manager','SHIFT_MANAGER',null],
+    ['demo-cashier','CASHIER',null],
+    ['demo-viewer','VIEWER',null],
+    ['demo-admin','ADMIN',null],
+    ['demo-drinks','KITCHEN','demo-chai'],
+    ['demo-sweets','KITCHEN','demo-halwai'],
+    ['demo-main','KITCHEN','demo-main-station']
+  ] as const;
+  const created:string[]=[];
+  await db.$transaction(async tx=>{
+    await tx.station.createMany({data:[
+      {id:'demo-main-station',name:'Main',outletId},
+      {id:'demo-chai',name:'Chai',outletId},
+      {id:'demo-halwai',name:'Halwai',outletId}
+    ],skipDuplicates:true});
+    const stationCount=await tx.station.count({where:{outletId,id:{in:['demo-main-station','demo-chai','demo-halwai']}}});
+    if(stationCount!==3)throw Error('Unexpected station');
+    await tx.item.createMany({data:[
+      {id:'demo-thali',name:'Dhaba Thali',hindi:'ढाबा थाली',category:'Thali',pricePaise:28000},
+      {id:'demo-lassi',name:'Sweet Lassi',hindi:'मीठी लस्सी',category:'Drinks',pricePaise:8000},
+      {id:'demo-sweet',name:'Gulab Jamun',hindi:'गुलाब जामुन',category:'Sweet',pricePaise:5000},
+      {id:'demo-water',name:'Water',hindi:'पानी',category:'MRP Items',pricePaise:2000,mrpPaise:2000}
+    ].map(item=>({...item,stationId:item.id==='demo-lassi'?'demo-chai':item.id==='demo-sweet'?'demo-halwai':'demo-main-station'})),skipDuplicates:true});
+    await tx.operator.createMany({data:[
+      {outletId,key:'demo-cash',name:'Demo Express',route:'Training',deal:'Menu rate',payment:'Cash'},
+      {outletId,key:'demo-monthly',name:'Demo Monthly',route:'Training',deal:'Rs 180 thali per pax, driver+cleaner free',payment:'Monthly'}
+    ],skipDuplicates:true});
+    for(const [id,role,stationId] of roles){
+      if(await tx.staff.findUnique({where:{id}}))continue;
+      const code=pin();
+      await tx.staff.create({data:{id,role,stationId,outletId,pinHash:await hashPin(code)}});
+      created.push(id+' '+code);
+    }
+  },{timeout:15000});
+  if(created.length)console.log('Local demo only. Save new PINs privately.\n'+created.join('\n'));
 }
 await db.$disconnect();
