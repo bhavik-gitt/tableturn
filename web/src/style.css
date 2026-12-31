@@ -1,0 +1,13 @@
+*{box-sizing:border-box}body{margin:0;background:#f3f6f2;color:#123734;font:18px system-ui}
+main{margin:auto;max-width:760px;padding:20px}header,article{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding-bottom:16px;border-bottom:1px solid #c4d6cf}strong{font-size:24px;letter-spacing:-1px}
+header button{margin-left:auto;background:#e0ede6;color:#17443c}
+.signin{max-width:440px;margin:7vh auto}form,section,article{background:white;border:1px solid #d6e3dc;padding:20px;border-radius:16px;margin:12px 0}
+fieldset{border:0;padding:0;margin:0;min-width:0}h1{font-size:30px}
+button,select,input{border-radius:10px;padding:12px;min-height:52px;min-width:52px;font:inherit}
+button{background:#06685b;color:white;border:none;font-weight:650;cursor:pointer}
+button:disabled{background:#e5ebe9;color:#64756f;cursor:default}
+input,select{display:block;width:100%;border:1px solid #8eaaa2;margin:5px 0 18px}
+article div{flex:1}small{display:block;color:#526b67;font-weight:400;font-size:16px}
+.send,form button{width:100%;padding:18px}.warn{background:#ffe6a5;color:#6d4000;padding:14px;border-radius:8px}
+@media(max-width:460px){article{padding:12px;gap:8px}article div{min-width:105px}header span{display:none}}

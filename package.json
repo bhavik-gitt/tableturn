@@ -1,0 +1,32 @@
+{
+    "name": "tableturn",
+    "private": true,
+    "workspaces": [
+        "api",
+        "web"
+    ],
+    "scripts": {
+        "build": "npm run build --workspaces",
+        "test": "npm test -w api",
+        "dev": "concurrently -k \"npm run dev -w api\" \"npm run dev -w web\"",
+        "start": "node api/dist/index.js",
+        "generate": "npm run generate -w api",
+        "check:services": "npm run check:services -w api",
+        "services": "docker compose --env-file api/.env up -d --wait",
+        "stop:services": "docker compose --env-file api/.env stop",
+        "integration": "npm run integration -w api",
+        "migrate": "npm run migrate -w api",
+        "seed": "npm run seed -w api",
+        "precheck:services": "npm run generate",
+        "demo": "node tools/demo.cjs"
+    },
+    "devDependencies": {
+        "concurrently": "^9.2.1"
+    },
+    "engines": {
+        "node": ">=22.12.0 <23"
+    },
+    "overrides": {
+        "semver": "7.8.6"
+    }
+}

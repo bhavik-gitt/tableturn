@@ -1,0 +1,266 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Company {
+  id      String   @id
+  name    String
+  outlets Outlet[]
+}
+
+model Outlet {
+  id        String    @id
+  name      String
+  companyId String
+  company   Company   @relation(fields: [companyId], references: [id])
+  stations  Station[]
+  staff     Staff[]
+  operators Operator[]
+  imports   MenuImport[]
+}
+
+model Station {
+  id       String   @id
+  name     String
+  outletId String
+  outlet   Outlet   @relation(fields: [outletId], references: [id])
+  menu     Item[]
+  tickets  Ticket[]
+  workers  Staff[]
+  slips StationSlip[]
+
+  @@unique([id, outletId])
+}
+
+enum Role {
+  CAPTAIN
+  KITCHEN
+  ADMIN
+  SHIFT_MANAGER
+  CASHIER
+  VIEWER
+}
+
+model Staff {
+  approvals Cancellation[]
+  id        String    @id
+  outletId  String
+  outlet    Outlet    @relation(fields: [outletId], references: [id])
+  role      Role
+  stationId String?
+  station   Station?  @relation(fields: [stationId, outletId], references: [id, outletId])
+  active    Boolean   @default(true)
+  pinHash   String
+  sessions  Session[]
+  orders    Ticket[]
+  links TableLink[]
+  bookings Booking[]
+  groups BusGroup[]
+  bills Bill[]
+  reversals Reversal[]
+
+  @@unique([id, outletId])
+}
+
+model Session {
+  digest  String   @id
+  staffId String
+  staff   Staff    @relation(fields: [staffId], references: [id])
+  expires DateTime
+}
+
+model Item {
+  id         String  @id
+  name       String
+  hindi      String
+  pricePaise Int
+  acPaise    Int?
+  mrpPaise   Int?
+  category   String @default("Other")
+  portion    String @default("Regular")
+  active     Boolean @default(true)
+  sourceCode String?
+  soldOut Boolean @default(false)
+  dailyLimit Int?
+  sold Int @default(0)
+  businessDate String?
+  startMinute Int @default(0)
+  endMinute Int @default(1440)
+  stationId  String
+  station    Station @relation(fields: [stationId], references: [id])
+}
+
+model Ticket {
+  cancellations Cancellation[]
+  originalLines Json?
+  stockDay String?
+  groupId String?
+  group BusGroup? @relation(fields:[groupId,outletId],references:[id,outletId])
+  billId String?
+  bill Bill? @relation(fields:[billId,outletId],references:[id,outletId])
+  id         String   @id @default(uuid())
+  clientId   String
+  staffId    String
+  outletId   String
+  stationId  String
+  staff      Staff    @relation(fields: [staffId, outletId], references: [id, outletId])
+  station    Station  @relation(fields: [stationId, outletId], references: [id, outletId])
+  slips StationSlip[]
+  source String @default("CAPTAIN")
+  status String @default("SENT")
+  tableNo    Int
+  lines      Json
+  totalPaise Int
+  createdAt  DateTime @default(now())
+
+  @@unique([outletId, clientId])
+  @@unique([id,outletId])
+  @@index([stationId, createdAt])
+}
+
+model Operator {
+  outletId String
+  outlet Outlet @relation(fields:[outletId], references:[id])
+  key String
+  name String
+  route String
+  deal String
+  payment String
+  @@id([outletId,key])
+}
+
+model MenuImport {
+  id String @id @default(uuid())
+  outletId String
+  outlet Outlet @relation(fields:[outletId], references:[id])
+  staffId String
+  apply Boolean
+  workbook Bytes?
+  report Json?
+  state String @default("queued")
+  createdAt DateTime @default(now())
+  @@index([outletId,createdAt])
+}
+
+model StationSlip {
+  startedAt DateTime?
+  id String @id @default(uuid())
+  ticketId String
+  stationId String
+  outletId String
+  ticket Ticket @relation(fields:[ticketId,outletId], references:[id,outletId],onDelete:Cascade)
+  station Station @relation(fields:[stationId,outletId], references:[id,outletId])
+  lines Json
+  ready Boolean @default(false)
+  createdAt DateTime @default(now())
+  @@unique([ticketId,stationId])
+  @@index([stationId,ready,createdAt])
+}
+
+model TableLink {
+  digest String @id
+  outletId String
+  tableNo Int
+  staffId String
+  staff Staff @relation(fields:[staffId,outletId],references:[id,outletId],onDelete:Cascade)
+  expires DateTime
+  @@unique([outletId,tableNo])
+}
+
+model Booking {
+  companyId String
+  clientId String
+  outletId String
+  staffId String
+  staff Staff @relation(fields:[staffId,outletId],references:[id,outletId])
+  operator String
+  bus String
+  passengers Int
+  meals Int
+  originalEta DateTime
+  eta DateTime
+  status String @default("EXPECTED")
+  revision Int @default(0)
+  @@id([companyId,clientId])
+  @@index([outletId,status,eta])
+}
+
+model Bill {
+  groupId String?
+  group BusGroup? @relation(fields:[groupId,outletId],references:[id,outletId])
+  @@unique([groupId,outletId])
+  id String @id @default(uuid())
+  outletId String
+  staffId String
+  staff Staff @relation(fields:[staffId,outletId],references:[id,outletId])
+  clientId String
+  tableNo Int
+  payment String
+  totalPaise Int
+  snapshot Json
+  createdAt DateTime @default(now())
+  rounds Ticket[]
+  reversal Reversal?
+  @@unique([id,outletId])
+  @@unique([outletId,clientId])
+  @@index([outletId,createdAt])
+}
+
+model Reversal {
+  billId String @id
+  outletId String
+  bill Bill @relation(fields:[billId,outletId],references:[id,outletId])
+  staffId String
+  staff Staff @relation(fields:[staffId,outletId],references:[id,outletId])
+  reason String
+  createdAt DateTime @default(now())
+  @@unique([billId,outletId])
+  @@index([outletId,createdAt])
+}
+
+model BusGroup {
+  id String @id @default(uuid())
+  outletId String
+  staffId String
+  staff Staff @relation(fields:[staffId,outletId],references:[id,outletId])
+  operator String
+  vehicle String
+  passengers Int
+  drivers Int
+  cleaners Int
+  deal String
+  terms String
+  tables Int[]
+  arrivedAt DateTime @default(now())
+  closedAt DateTime?
+  tickets Ticket[]
+  bill Bill?
+  @@unique([id,outletId])
+  @@index([outletId,closedAt])
+}
+
+model Cancellation {
+  id String @id @default(uuid())
+  outletId String
+  ticketId String
+  managerId String
+  clientId String
+  itemId String
+  qty Int
+  amountPaise Int
+  reason String
+  note String
+  unused Boolean
+  restored Boolean
+  started Boolean
+  createdAt DateTime @default(now())
+  manager Staff @relation(fields:[managerId,outletId],references:[id,outletId])
+  ticket Ticket @relation(fields:[ticketId,outletId],references:[id,outletId])
+  @@unique([outletId,clientId])
+  @@index([outletId,createdAt])
+}
