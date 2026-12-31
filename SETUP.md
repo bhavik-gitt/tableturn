@@ -1,19 +1,49 @@
-# TableTurn | Single-station demonstration
+# TableTurn setup
 
-Use a fresh folder. This build uses only synthetic data. On Windows, start Docker Desktop, extract the full archive, then run Start-Demo.cmd with npm installed. It requests Node 22 and npm 10 through npm exec for this run. Alternatively, use Node 22.12+ within the 22 series and run npm run demo.
+For a guided run, see the [README](README.md). The local demo uses synthetic data and nine logins. The hosted demo has separate accounts.
 
-Save the two randomly generated PINs privately on first start. Open http://127.0.0.1:4100 in two tabs. Use demo-kitchen in one and demo-captain in the other. Select a table, add bread and send the order. The Tandoor tab shows the Hindi name and quantity. With the kitchen disconnected, send another order and reconnect. The kitchen should retrieve the missing ticket.
+## First run
 
-The demo uses its own Compose project tableturn-slice, PostgreSQL on 55433 and Redis on 56379. Keep api/.env private and retain it with the database volume. Ctrl+C stops the server. Run npm run stop:services to stop the containers. Reuse the same extracted directory on restart.
+Use a fresh checkout, Node.js 22.12 or later in the 22.x series, npm and Docker Desktop with Compose. Start Docker Desktop first. In Windows Command Prompt, run these checks in the repository root.
 
-## Development
+```bat
+node --version
+docker version
+docker compose version
+```
 
-From the repository root run node tools/init.cjs, npm ci, npm run generate, npm run services, npm run check:services, npm run migrate, npm run integration, npm run seed and npm run dev. Vite uses port 5173. The compiled server hosts both the web app and API on 4100. For a manual compiled start use node --env-file=api/.env api/dist/index.js. The health endpoint is GET /api/v1/health.
+If Docker Desktop is running but the command is missing, check whether a per-user installation exists. This command changes only the current Command Prompt session.
 
-The integration test creates and removes two isolated test tenants. Use a dedicated test database. CI uses PostgreSQL 16. Test permissions, order totals, duplicate retries, tenant filtering and invalid sessions with npm run integration. Run npm test and npm run build separately.
+```bat
+if exist "%LOCALAPPDATA%\Programs\DockerDesktop\resources\bin\docker.exe" set "PATH=%LOCALAPPDATA%\Programs\DockerDesktop\resources\bin;%PATH%"
+docker version
+```
 
-## Scope
+Run `Start-Demo.cmd` on Windows or `npm run demo` with Node 22. Open [TableTurn](http://127.0.0.1:4100) after the server starts. Save new demo PINs privately when first displayed. Never commit PINs, client files or `api/.env`.
 
-The demo supports two staff roles, a small sample menu, one station per order and a read-only kitchen feed. The second tenant is a test fixture. One unconfirmed order can be retried manually after login on the same device. Keep only one captain tab per staff member. This build does not support the full offline queue, automatic replay, menu import, stock limits, multiple stations per order, kitchen completion, bus bookings or billing. No private client records belong in this demo.
+## Development with automatic reload
 
-Use an isolated test machine. Before public deployment review session handling, shared rate limiting and hosting configuration. Do not mark complete until the team reviews the code and checks it on the test server.
+For manual setup instead of the launcher, run these commands from the root with no external database or Redis environment overrides. Use a dedicated local database.
+
+```sh
+node tools/init.cjs
+npm ci
+npm run generate
+npm run services
+npm run check:services
+npm run migrate
+npm test
+npm run integration
+npm run build
+npm run seed
+npm run dev
+```
+
+Vite serves [the development UI](http://127.0.0.1:5173) and forwards API and Socket.IO traffic to port 4100. Stop the compiled demo before starting development mode. To serve a compiled build instead, run `node --env-file=api/.env api/dist/index.js` after building.
+
+## Troubleshooting
+
+- Check [API liveness](http://127.0.0.1:4100/api/v1/health) separately from `npm run check:services`. A healthy web process does not confirm PostgreSQL or Redis connectivity.
+- If Prisma Client is missing after installation, run `npm run generate` in the root.
+- Compose uses PostgreSQL on port 55433 and Redis on port 56379. Keep the generated local environment file with its matching database volume. Do not delete the volume to fix login problems.
+- Stop the server with Ctrl+C, then run `npm run stop:services`. Existing demo accounts keep their PINs when setup runs again.
