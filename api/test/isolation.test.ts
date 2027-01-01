@@ -154,21 +154,31 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
  await historic(second,'01T22:00:00',300);
  await historic(b,'01T15:00:00',9000);
  await historic(a,'02T05:59:59',400);
- await historic(a,'02T06:00:00',500);
- await db.reversal.create({data:{outletId:a,billId:early.id,staffId:a,reason:'mistake',createdAt:new Date('2025-01-02T07:00:00+05:30')}});
  const report='reports/day?date=2025-01-01&outletId=';
  assert.equal((await call(report+a)).status,401);
  assert.equal((await call(report+b,viewer)).status,404);
  assert.equal((await call(report+a,cashier)).status,403);
  assert.equal((await call(report+'all',manager)).status,404);
  assert.equal((await call(report.replace('2025','2099')+a,viewer)).status,409);
- const day=await (await call(report+'all',viewer)).json();
- assert.equal(day.totals.net,1000);
- assert.equal(day.outlets.reduce((n:number,o:any)=>n+o.net,0),1000);
- assert.equal((await (await call(report+a,manager)).json()).totals.net,700);
- for(const [shift,total] of [['06',100],['14',200],['22',700]]){
-   assert.equal((await (await call(report+'all&shift='+shift,admin)).json()).totals.net,total);
- }
+ // R25: later transactions must leave the completed day and all shifts intact.
+ const closedReports=async()=>{
+   const read=async(path:string,token:string)=>{
+     const res=await call(path,token);
+     assert.equal(res.status,200);
+     return res.json();
+   };
+   return Promise.all([
+     read(report+'all',viewer),read(report+a,manager),read(report+second,viewer),
+     ...['06','14','22'].map(shift=>read(report+'all&shift='+shift,admin))
+   ]);
+ };
+ const closedBaseline=await closedReports();
+ assert.deepEqual(closedBaseline.map(r=>r.totals.net),[1000,700,300,100,200,700]);
+ assert.equal((await call(report+second,manager)).status,404);
+ await historic(a,'02T06:00:00',500);
+ await db.reversal.create({data:{outletId:a,billId:early.id,staffId:a,reason:'mistake',createdAt:new Date('2025-01-02T07:00:00+05:30')}});
+ assert.deepEqual(await closedReports(),closedBaseline,'Next-day sale or reversal changed a closed report');
+ assert.equal(closedBaseline[0].outlets.reduce((n:number,o:any)=>n+o.net,0),1000);
  const next=await (await call(report.replace('01-01','01-02')+a,viewer)).json();
  assert.deepEqual([next.totals.gross,next.totals.reversed,next.totals.net,next.totals.payments.CASH],[500,100,400,400]);
  assert.equal(next.entries[1].reason,'mistake');
