@@ -4,7 +4,7 @@
     "type": "module",
     "scripts": {
         "build": "tsc",
-        "test": "node --import tsx --test test/health.test.ts",
+        "test": "node --import tsx --test test/health.test.ts test/kitchen-live.test.ts",
         "dev": "node --import tsx --watch --env-file=.env src/index.ts",
         "generate": "prisma generate",
         "check:services": "node --import tsx --env-file=.env test/services.ts",
