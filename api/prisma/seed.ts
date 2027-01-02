@@ -2,7 +2,13 @@ import {db,hashPin} from '../src/db.js';
 import { randomInt } from 'node:crypto';
 const staging = process.argv.includes('--staging');
 const {RENDER, RENDER_SERVICE_ID, NODE_ENV, TT_CAPTAIN_PIN, TT_KITCHEN_PIN} = process.env;
+// Optional staging-only PINs in Main, Chai, Halwai, Cashier, Manager order.
+const review = staging ? process.env.TT_REVIEW_PINS : undefined;
+const pins = review?.split(',') ?? [];
 if (staging) {
+  if (review !== undefined && (pins.length !== 5 || !pins.every(p => /^[1-9]\d{3}$/.test(p)) ||
+      !TT_CAPTAIN_PIN || !TT_KITCHEN_PIN || new Set([...pins, TT_CAPTAIN_PIN, TT_KITCHEN_PIN]).size !== 7))
+    throw Error('Expected five distinct private reviewer PINs');
   if (RENDER_SERVICE_ID !== 'srv-dcolabcipgvc73fsmrc0') throw Error('Wrong staging service');
   if (!TT_CAPTAIN_PIN && !TT_KITCHEN_PIN) {
     console.log('Staging setup disabled');
@@ -39,7 +45,7 @@ for (const key of staging ? ['demo'] : ['demo','other']) {
 
 // Extend only the synthetic outlet. Reruns preserve PINs, disabled users,
 // existing orders and any stock changes made during a walkthrough.
-if(!staging){
+if(!staging || review){
   const outletId='demo';
   const outlet=await db.outlet.findUniqueOrThrow({where:{id:outletId}});
   if(outlet.companyId!=='demo'||outlet.name!=='Demo Dhaba')throw Error('Unexpected demo outlet');
@@ -52,6 +58,10 @@ if(!staging){
     ['demo-sweets','KITCHEN','demo-halwai'],
     ['demo-main','KITCHEN','demo-main-station']
   ] as const;
+  const restricted = new Map([
+    ['demo-main',pins[0]], ['demo-drinks',pins[1]], ['demo-sweets',pins[2]],
+    ['demo-cashier',pins[3]], ['demo-manager',pins[4]]
+  ]);
   const created:string[]=[];
   await db.$transaction(async tx=>{
     await tx.station.createMany({data:[
@@ -67,15 +77,21 @@ if(!staging){
       {id:'demo-sweet',name:'Gulab Jamun',hindi:'गुलाब जामुन',category:'Sweet',pricePaise:5000},
       {id:'demo-water',name:'Water',hindi:'पानी',category:'MRP Items',pricePaise:2000,mrpPaise:2000}
     ].map(item=>({...item,stationId:item.id==='demo-lassi'?'demo-chai':item.id==='demo-sweet'?'demo-halwai':'demo-main-station'})),skipDuplicates:true});
-    await tx.operator.createMany({data:[
+    if(!staging)await tx.operator.createMany({data:[
       {outletId,key:'demo-cash',name:'Demo Express',route:'Training',deal:'Menu rate',payment:'Cash'},
       {outletId,key:'demo-monthly',name:'Demo Monthly',route:'Training',deal:'Rs 180 thali per pax, driver+cleaner free',payment:'Monthly'}
     ],skipDuplicates:true});
     for(const [id,role,stationId] of roles){
-      if(await tx.staff.findUnique({where:{id}}))continue;
-      const code=pin();
+      if(staging && !restricted.has(id))continue;
+      const existing=await tx.staff.findUnique({where:{id}});
+      if(existing){
+        if(staging && (existing.outletId!==outletId || existing.role!==role || existing.stationId!==stationId))
+          throw Error('Unexpected reviewer account');
+        continue;
+      }
+      const code=staging ? restricted.get(id)! : pin();
       await tx.staff.create({data:{id,role,stationId,outletId,pinHash:await hashPin(code)}});
-      created.push(id+' '+code);
+      if(!staging)created.push(id+' '+code);
     }
   },{timeout:15000});
   if(created.length)console.log('Local demo only. Save new PINs privately.\n'+created.join('\n'));
