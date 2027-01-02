@@ -174,6 +174,26 @@ test('tenant boundaries, role restrictions, server totals and concurrent retries
  };
  const closedBaseline=await closedReports();
  assert.deepEqual(closedBaseline.map(r=>r.totals.net),[1000,700,300,100,200,700]);
+ // Attach an already settled round to the historical fixture, then try to
+ // backdate a new order and modify the paid round through the actual API.
+ const settled=await db.ticket.create({data:{
+   clientId:randomUUID(),outletId:a,staffId:a,stationId:a,tableNo:1,
+   status:'SERVED',createdAt:early.createdAt,stockDay:'2025-01-01',billId:early.id,
+   lines:[{id:a,stationId:a,qty:1,pricePaise:100}],totalPaise:100
+ }});
+ const beforeCount=await db.ticket.count({where:{outletId:a}});
+ for(const key of ['date','businessDate','stockDay','createdAt','orderDate','businessDay']){
+   const stamp=key==='createdAt'?early.createdAt.toISOString():'2025-01-01';
+   const attempt={...order,clientId:randomUUID(),[key]:stamp};
+   assert.equal((await call('orders',ca,attempt)).status,400,key);
+   assert.equal((await call('orders/'+settled.id+'/status',cashier,{status:'SERVED',[key]:stamp})).status,400,key);
+ }
+ assert.equal((await call('orders/'+settled.id+'/cancel',manager,{
+   clientId:randomUUID(),itemId:a,qty:1,expectedQty:1,reason:'Wrong entry',unused:false
+ })).status,409);
+ assert.equal(await db.ticket.count({where:{outletId:a}}),beforeCount);
+ assert.deepEqual(await db.ticket.findUnique({where:{id:settled.id}}),settled);
+ assert.deepEqual(await closedReports(),closedBaseline,'Rejected writes changed a closed report');
  assert.equal((await call(report+second,manager)).status,404);
  await historic(a,'02T06:00:00',500);
  await db.reversal.create({data:{outletId:a,billId:early.id,staffId:a,reason:'mistake',createdAt:new Date('2025-01-02T07:00:00+05:30')}});
