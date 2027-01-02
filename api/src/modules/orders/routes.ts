@@ -6,7 +6,13 @@ import {z} from 'zod';
 import {Prisma} from '@prisma/client';
 import {api} from '../auth/routes.js';
 import {db} from '../../db.js';
-const input=z.object({
+// Reports close at 06:00 IST. Offline rounds belong to the day the server
+// accepts them. Never silently turn a backdated write into a current sale.
+const serverDates=z.object({
+  date:z.never().optional(),businessDate:z.never().optional(),stockDay:z.never().optional(),
+  createdAt:z.never().optional(),orderDate:z.never().optional(),businessDay:z.never().optional()
+});
+const input=serverDates.extend({
   groupId:z.string().uuid().nullable().optional(),
   source:z.enum(["CAPTAIN","COUNTER","TABLE_QR","ORDER_DESK"]).optional(),clientId:z.string().uuid(),tableNo:z.number().int().min(1).max(60),
   lines:z.array(z.object({itemId:z.string().max(80),qty:z.number().int().min(1).max(99)})).min(1).max(50)
@@ -143,6 +149,7 @@ api.post('/orders/:id/status',async(req,res)=>{
   const id=req.params.id;
   const order=await db.ticket.findFirst({where:{id,outletId}});
   if(!order)return res.sendStatus(404);
+  if(!serverDates.safeParse(req.body).success)return res.sendStatus(400);
   const status=req.body?.status;
   if(!((order.status==='SENT'&&status==='PREPARING')||(order.status==='READY'&&status==='SERVED')))return res.sendStatus(409);
   const r=await db.ticket.updateMany({where:{id,outletId,status:order.status},data:{status}});
